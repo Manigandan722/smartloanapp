@@ -1,0 +1,581 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Plus, Search, Eye, Calculator, ShieldCheck } from "lucide-react";
+import { createLoanSchema, type CreateLoanInput } from "@/schemas/loan";
+import { createLoan } from "@/actions/loans";
+import { formatINR, rupeesToPaise } from "@/lib/calculations/money";
+import { calculatePeriodInterestPaise } from "@/lib/calculations/interest";
+import { addMonthsUTC, formatUTCDateKey, parseBusinessDateUTC } from "@/lib/timezone";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input, Label, Select, Textarea } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
+import { Table, Td, Th } from "@/components/ui/table";
+
+export interface LoanRow {
+  id: string;
+  loanNumber: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerCode: string;
+  principalPaise: number;
+  outstandingPrincipalPaise: number;
+  totalPrincipalPaidPaise: number;
+  totalInterestPaidPaise: number;
+  scheduledPeriodInterestPaise: number;
+  ratePercent: number;
+  ratePeriod: "per_month" | "per_year";
+  collectionFrequency: "monthly" | "yearly";
+  interestMethod: "simple_original" | "simple_reducing";
+  collectionType: "interest_only" | "interest_and_principal";
+  dayCountConvention: "30_360" | "actual_365" | "actual_actual";
+  startDate: string;
+  nextDueDate: string;
+  status: "active" | "overdue" | "closed" | "settled";
+}
+
+export interface CustomerOption {
+  id: string;
+  name: string;
+  phone: string;
+  customerCode: string;
+}
+
+export interface DefaultLoanSettings {
+  defaultRatePeriod: "per_month" | "per_year";
+  defaultCollectionFrequency: "monthly" | "yearly";
+  defaultInterestMethod: "simple_original" | "simple_reducing";
+  defaultDayCountConvention: "30_360" | "actual_365" | "actual_actual";
+  defaultRoundingMode: "nearest_rupee" | "exact_paise";
+  defaultGracePeriodDays: number;
+  defaultAllocationOrder: "fees_interest_principal" | "interest_first" | "principal_first";
+  defaultEarlySettlementRule: "pro_rata_days" | "full_period" | "no_penalty";
+}
+
+export function LoansClient({
+  initialLoans,
+  customers,
+  defaults,
+  todayKey,
+  openNewByDefault,
+  preselectedCustomerId,
+}: {
+  initialLoans: LoanRow[];
+  customers: CustomerOption[];
+  defaults: DefaultLoanSettings;
+  todayKey: string;
+  openNewByDefault?: boolean;
+  preselectedCustomerId?: string;
+}) {
+  const router = useRouter();
+  const [search, setSearch] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState("all");
+  const [modalOpen, setModalOpen] = React.useState(Boolean(openNewByDefault));
+  const [serverError, setServerError] = React.useState("");
+
+  const {
+    register,
+    handleSubmit,
+    watch,
+    reset,
+    formState: { errors, isSubmitting },
+  } = useForm<CreateLoanInput>({
+    resolver: zodResolver(createLoanSchema),
+    defaultValues: {
+      customerId: preselectedCustomerId || "",
+      principalRupees: 100000,
+      ratePercent: 2,
+      ratePeriod: defaults.defaultRatePeriod,
+      collectionFrequency: defaults.defaultCollectionFrequency,
+      interestMethod: defaults.defaultInterestMethod,
+      collectionType: "interest_only",
+      dayCountConvention: defaults.defaultDayCountConvention,
+      roundingMode: defaults.defaultRoundingMode,
+      gracePeriodDays: defaults.defaultGracePeriodDays,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: defaults.defaultAllocationOrder,
+      earlySettlementRule: defaults.defaultEarlySettlementRule,
+      startDate: todayKey,
+      tenurePeriods: 12,
+      notes: "",
+      conventionConfirmed: false,
+    },
+  });
+
+  const watched = watch();
+
+  const livePreview = React.useMemo(() => {
+    try {
+      const pPaise = rupeesToPaise(Number(watched.principalRupees) || 0);
+      const rate = Number(watched.ratePercent) || 0;
+      const start = parseBusinessDateUTC(watched.startDate || todayKey);
+      const monthsStep = watched.collectionFrequency === "monthly" ? 1 : 12;
+      const firstDue = addMonthsUTC(start, monthsStep);
+      const periodInterestPaise = calculatePeriodInterestPaise({
+        principalPaise: pPaise,
+        ratePercent: rate,
+        ratePeriod: watched.ratePeriod,
+        collectionFrequency: watched.collectionFrequency,
+        dayCountConvention: watched.dayCountConvention,
+        roundingMode: watched.roundingMode,
+        periodStart: start,
+        periodEnd: firstDue,
+      });
+      return {
+        periodInterestPaise,
+        firstDueDate: formatUTCDateKey(firstDue),
+      };
+    } catch {
+      return { periodInterestPaise: 0, firstDueDate: "—" };
+    }
+  }, [
+    watched.principalRupees,
+    watched.ratePercent,
+    watched.ratePeriod,
+    watched.collectionFrequency,
+    watched.dayCountConvention,
+    watched.roundingMode,
+    watched.startDate,
+    todayKey,
+  ]);
+
+  const openModal = () => {
+    setServerError("");
+    reset({
+      customerId: preselectedCustomerId || "",
+      principalRupees: 100000,
+      ratePercent: 2,
+      ratePeriod: defaults.defaultRatePeriod,
+      collectionFrequency: defaults.defaultCollectionFrequency,
+      interestMethod: defaults.defaultInterestMethod,
+      collectionType: "interest_only",
+      dayCountConvention: defaults.defaultDayCountConvention,
+      roundingMode: defaults.defaultRoundingMode,
+      gracePeriodDays: defaults.defaultGracePeriodDays,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: defaults.defaultAllocationOrder,
+      earlySettlementRule: defaults.defaultEarlySettlementRule,
+      startDate: todayKey,
+      tenurePeriods: 12,
+      notes: "",
+      conventionConfirmed: false,
+    });
+    setModalOpen(true);
+  };
+
+  const onSubmit = async (values: CreateLoanInput) => {
+    setServerError("");
+    const res = await createLoan(values);
+    if (!res.ok) {
+      setServerError(res.error);
+      return;
+    }
+    setModalOpen(false);
+    router.push(`/loans/${res.id}`);
+    router.refresh();
+  };
+
+  const filtered = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return initialLoans.filter((l) => {
+      if (statusFilter !== "all" && l.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        l.loanNumber.toLowerCase().includes(q) ||
+        l.customerName.toLowerCase().includes(q) ||
+        l.customerPhone.toLowerCase().includes(q)
+      );
+    });
+  }, [initialLoans, search, statusFilter]);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Loans</h1>
+          <p className="text-sm text-slate-500">
+            Issue loans with explicit interest rate periods, collection schedules, and calculation rules
+          </p>
+        </div>
+        <Button onClick={openModal}>
+          <Plus className="h-4 w-4" />
+          Add Loan
+        </Button>
+      </div>
+
+      <Card>
+        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 flex-1">
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search loan # or customer..."
+                className="pl-9"
+              />
+            </div>
+            <div className="w-40">
+              <Select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="overdue">Overdue</option>
+                <option value="settled">Settled</option>
+                <option value="closed">Closed</option>
+              </Select>
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">
+            {filtered.length} loan{filtered.length === 1 ? "" : "s"}
+          </p>
+        </div>
+
+        <Table>
+          <thead>
+            <tr>
+              <Th>Loan #</Th>
+              <Th>Customer</Th>
+              <Th>Issued Principal</Th>
+              <Th>Outstanding</Th>
+              <Th>Interest Terms</Th>
+              <Th>Scheduled Interest</Th>
+              <Th>Next Due</Th>
+              <Th>Status</Th>
+              <Th className="text-right">Action</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.length === 0 ? (
+              <tr>
+                <Td colSpan={9} className="py-10 text-center text-slate-500">
+                  No loans match the selected filters.
+                </Td>
+              </tr>
+            ) : (
+              filtered.map((l) => (
+                <tr key={l.id} className="hover:bg-slate-50/70 transition-colors">
+                  <Td className="font-mono text-xs font-semibold text-slate-900">
+                    {l.loanNumber}
+                  </Td>
+                  <Td>
+                    <Link
+                      href={`/customers/${l.customerId}`}
+                      className="font-semibold text-slate-900 hover:text-emerald-700"
+                    >
+                      {l.customerName}
+                    </Link>
+                    <p className="text-xs text-slate-400">{l.customerPhone}</p>
+                  </Td>
+                  <Td className="tabular-nums">{formatINR(l.principalPaise)}</Td>
+                  <Td className="font-semibold tabular-nums text-slate-900">
+                    {formatINR(l.outstandingPrincipalPaise)}
+                  </Td>
+                  <Td className="text-xs">
+                    <span className="font-semibold text-slate-800">
+                      {l.ratePercent}% {l.ratePeriod === "per_month" ? "per month" : "per year"}
+                    </span>
+                    <span className="block text-slate-500">
+                      {l.collectionFrequency} &middot;{" "}
+                      {l.interestMethod === "simple_reducing" ? "Reducing" : "Original"}
+                    </span>
+                  </Td>
+                  <Td className="tabular-nums text-emerald-700 font-medium">
+                    {formatINR(l.scheduledPeriodInterestPaise)}
+                    <span className="block text-[10px] text-slate-400">
+                      per {l.collectionFrequency === "monthly" ? "month" : "year"}
+                    </span>
+                  </Td>
+                  <Td className="text-xs whitespace-nowrap">{l.nextDueDate}</Td>
+                  <Td>
+                    <Badge
+                      variant={
+                        l.status === "overdue"
+                          ? "danger"
+                          : l.status === "active"
+                            ? "success"
+                            : "info"
+                      }
+                    >
+                      {l.status.toUpperCase()}
+                    </Badge>
+                  </Td>
+                  <Td className="text-right">
+                    <Link href={`/loans/${l.id}`}>
+                      <Button variant="outline" size="sm">
+                        <Eye className="h-3.5 w-3.5" />
+                        Details
+                      </Button>
+                    </Link>
+                  </Td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </Table>
+      </Card>
+
+      {/* Add Loan Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Add New Loan"
+        subtitle="Define principal, rate period, collection frequency, and agreed calculation conventions."
+        maxWidthClass="max-w-3xl"
+      >
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+          {serverError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              {serverError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="loan-customer">Customer *</Label>
+              <Select id="loan-customer" {...register("customerId")}>
+                <option value="">Select Customer</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.phone})
+                  </option>
+                ))}
+              </Select>
+              {errors.customerId && (
+                <p className="mt-1 text-xs text-red-600">{errors.customerId.message}</p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="loan-principal">Loan Principal Amount (₹) *</Label>
+              <Input
+                id="loan-principal"
+                type="number"
+                step="1"
+                {...register("principalRupees")}
+              />
+              {errors.principalRupees && (
+                <p className="mt-1 text-xs text-red-600">{errors.principalRupees.message}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Rate Period vs Collection Frequency */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <Label htmlFor="loan-rate">Interest Rate (%) *</Label>
+              <Input
+                id="loan-rate"
+                type="number"
+                step="0.01"
+                {...register("ratePercent")}
+              />
+              {errors.ratePercent && (
+                <p className="mt-1 text-xs text-red-600">{errors.ratePercent.message}</p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="loan-rate-period">Rate Period *</Label>
+              <Select id="loan-rate-period" {...register("ratePeriod")}>
+                <option value="per_month">Per Month (% / month)</option>
+                <option value="per_year">Per Year (% / annum)</option>
+              </Select>
+            </div>
+
+            <div>
+              <Label htmlFor="loan-freq">Collection Frequency *</Label>
+              <Select id="loan-freq" {...register("collectionFrequency")}>
+                <option value="monthly">Monthly Collection</option>
+                <option value="yearly">Yearly Collection</option>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <Label htmlFor="loan-start">Start Date *</Label>
+              <Input id="loan-start" type="date" {...register("startDate")} />
+              {errors.startDate && (
+                <p className="mt-1 text-xs text-red-600">{errors.startDate.message}</p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="loan-ctype">Collection Type *</Label>
+              <Select id="loan-ctype" {...register("collectionType")}>
+                <option value="interest_only">Monthly/Yearly Interest Only</option>
+                <option value="interest_and_principal">Interest + Principal</option>
+              </Select>
+            </div>
+
+            <div>
+              <Label htmlFor="loan-method">Principal Basis *</Label>
+              <Select id="loan-method" {...register("interestMethod")}>
+                <option value="simple_reducing">Simple (Reducing Principal)</option>
+                <option value="simple_original">Simple (Original Principal)</option>
+              </Select>
+            </div>
+          </div>
+
+          {/* Calculation Rules */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Agreed Calculation &amp; Repayment Conventions
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <Label htmlFor="loan-daycount">Day-Count Rule</Label>
+                <Select id="loan-daycount" {...register("dayCountConvention")}>
+                  <option value="30_360">30/360 Standard</option>
+                  <option value="actual_365">Actual / 365</option>
+                  <option value="actual_actual">Actual / Actual (Leap-Year)</option>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="loan-round">Rounding</Label>
+                <Select id="loan-round" {...register("roundingMode")}>
+                  <option value="nearest_rupee">Nearest Rupee (₹1)</option>
+                  <option value="exact_paise">Exact Paise (₹0.01)</option>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="loan-grace">Grace Period (Days)</Label>
+                <Input id="loan-grace" type="number" min={0} {...register("gracePeriodDays")} />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <Label htmlFor="loan-alloc">Allocation Order</Label>
+                <Select id="loan-alloc" {...register("allocationOrder")}>
+                  <option value="fees_interest_principal">Fees → Interest → Principal</option>
+                  <option value="interest_first">Interest → Fees → Principal</option>
+                  <option value="principal_first">Principal → Interest → Fees</option>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="loan-early">Early Settlement Rule</Label>
+                <Select id="loan-early" {...register("earlySettlementRule")}>
+                  <option value="pro_rata_days">Pro-Rata Exact Days</option>
+                  <option value="full_period">Full Current Period</option>
+                  <option value="no_penalty">No Penalty (Exact Days)</option>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="loan-tenure">Expected Periods (Optional)</Label>
+                <Input id="loan-tenure" type="number" min={1} {...register("tenurePeriods")} />
+              </div>
+            </div>
+
+            <div className="pt-1 border-t border-slate-200/80">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                  {...register("lateFeeEnabled")}
+                />
+                Apply agreed late fee (only if lawful, disclosed &amp; mutually agreed)
+              </label>
+
+              {watched.lateFeeEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <Label htmlFor="late-type">Late Fee Type</Label>
+                    <Select id="late-type" {...register("lateFeeType")}>
+                      <option value="flat_paise">Flat Amount (₹)</option>
+                      <option value="percent_per_month">% per Month</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label htmlFor="late-val">
+                      Late Fee Value ({watched.lateFeeType === "flat_paise" ? "₹" : "%"})
+                    </Label>
+                    <Input id="late-val" type="number" step="0.01" {...register("lateFeeValue")} />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Live Calculation Preview */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Calculator className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div className="text-xs text-emerald-900">
+                <p className="font-bold">Calculation Preview (Period 1)</p>
+                <p className="text-emerald-800 mt-0.5">
+                  Rate: <strong>{watched.ratePercent || 0}%</strong>{" "}
+                  {watched.ratePeriod === "per_month" ? "per month" : "per year"} &middot;
+                  Collected{" "}
+                  <strong>{watched.collectionFrequency}</strong> &middot;{" "}
+                  {watched.interestMethod === "simple_reducing"
+                    ? "Reducing principal"
+                    : "Original principal"}
+                </p>
+              </div>
+            </div>
+            <div className="text-left sm:text-right shrink-0">
+              <p className="text-base font-bold text-emerald-900">
+                {formatINR(livePreview.periodInterestPaise)}
+              </p>
+              <p className="text-[11px] text-emerald-700">
+                First Due: {livePreview.firstDueDate}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <Label htmlFor="loan-notes">Loan Notes</Label>
+            <Textarea id="loan-notes" placeholder="Optional agreement notes..." {...register("notes")} />
+          </div>
+
+          {/* Explicit Convention Confirmation */}
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+            <label className="flex items-start gap-2.5 text-xs text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5 rounded border-amber-400 text-emerald-600 focus:ring-emerald-600"
+                {...register("conventionConfirmed")}
+              />
+              <span>
+                <span className="font-bold inline-flex items-center gap-1">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+                  Confirm Agreed Calculation Convention:
+                </span>{" "}
+                I confirm that the interest rate period ({watched.ratePeriod === "per_month" ? "per month" : "per year"}), collection frequency ({watched.collectionFrequency}), day-count rule, and repayment terms have been disclosed and agreed with the borrower.
+              </span>
+            </label>
+            {errors.conventionConfirmed && (
+              <p className="mt-1.5 text-xs font-medium text-red-600">
+                {errors.conventionConfirmed.message}
+              </p>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? "Saving Loan..." : "Save Loan"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

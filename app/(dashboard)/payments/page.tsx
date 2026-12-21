@@ -1,0 +1,47 @@
+import { listPayments } from "@/actions/payments";
+import { listLoans } from "@/actions/loans";
+import { getBusinessSettings } from "@/lib/settings-helper";
+import { toBusinessDateKey } from "@/lib/timezone";
+import { PaymentsClient } from "@/components/payments/PaymentsClient";
+
+export const dynamic = "force-dynamic";
+
+export default async function PaymentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ new?: string }>;
+}) {
+  const sp = await searchParams;
+  const [payments, loans, settings] = await Promise.all([
+    listPayments(),
+    listLoans(),
+    getBusinessSettings(),
+  ]);
+
+  const timeZone = settings.timezone || "Asia/Kolkata";
+  const todayKey = toBusinessDateKey(new Date(), timeZone);
+
+  const activeLoans = loans
+    .filter((l) => l.status === "active" || l.status === "overdue")
+    .map((l) => ({
+      id: l.id,
+      loanNumber: l.loanNumber,
+      customerName: l.customerName,
+      outstandingPrincipalPaise: l.outstandingPrincipalPaise,
+      scheduledPeriodInterestPaise: l.scheduledPeriodInterestPaise,
+    }));
+
+  return (
+    <PaymentsClient
+      initialPayments={payments}
+      activeLoans={activeLoans}
+      business={{
+        businessName: settings.businessName,
+        businessAddress: settings.businessAddress,
+        businessPhone: settings.businessPhone,
+      }}
+      todayKey={todayKey}
+      openNewByDefault={sp.new === "1"}
+    />
+  );
+}
