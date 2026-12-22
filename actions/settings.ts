@@ -7,7 +7,7 @@ import { Settings } from "@/models/Settings";
 import { AuditLog } from "@/models/AuditLog";
 import { settingsSchema, type SettingsInput } from "@/schemas/settings";
 import { recordAuditLog } from "@/lib/audit";
-import { getBusinessSettings } from "@/lib/settings-helper";
+import { getBusinessSettings, invalidateSettingsCache } from "@/lib/settings-helper";
 
 export async function getSettingsPageData() {
   await requireAuth();
@@ -69,6 +69,8 @@ export async function updateBusinessSettings(input: SettingsInput) {
     },
     { new: true, upsert: true }
   );
+
+  invalidateSettingsCache();
 
   await recordAuditLog({
     actor,

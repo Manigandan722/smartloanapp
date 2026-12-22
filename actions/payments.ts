@@ -19,6 +19,7 @@ import {
   allocatePayment,
   calculateAccruedInterestUpToDate,
   calculateSettlementQuote,
+  generateInterestSchedule,
   reconcileLoanFromLedger,
   summarizeLedger,
   type LedgerEntryForCalc,
@@ -35,24 +36,36 @@ export async function listPayments(search?: string) {
   const timeZone = settings.timezone || "Asia/Kolkata";
 
   const payments = await Payment.find({})
+    .select(
+      "receiptNumber loanId customerId entryKind paymentType amountPaise principalAllocatedPaise interestAllocatedPaise feeAllocatedPaise creditAppliedPaise paymentDate method reference notes reversedPaymentId reversalReason createdByName createdAt"
+    )
     .sort({ paymentDate: -1, createdAt: -1 })
     .limit(250)
     .lean();
 
-  const customerIds = [...new Set(payments.map((p) => String(p.customerId)))];
-  const loanIds = [...new Set(payments.map((p) => String(p.loanId)))];
+  if (payments.length === 0) return [];
 
-  const [customers, loans] = await Promise.all([
-    Customer.find({ _id: { $in: customerIds } }).lean(),
-    Loan.find({ _id: { $in: loanIds } }).lean(),
+  const customerIds = [...new Set(payments.map((p) => p.customerId))];
+  const loanIds = [...new Set(payments.map((p) => p.loanId))];
+  const paymentIds = payments.map((p) => p._id);
+
+  const [customers, loans, reversals] = await Promise.all([
+    Customer.find({ _id: { $in: customerIds } }).select("name phone").lean(),
+    Loan.find({ _id: { $in: loanIds } }).select("loanNumber").lean(),
+    Payment.find({
+      entryKind: "reversal",
+      reversedPaymentId: { $in: paymentIds },
+    })
+      .select("reversedPaymentId")
+      .lean(),
   ]);
 
   const customerMap = new Map(customers.map((c) => [String(c._id), c]));
   const loanMap = new Map(loans.map((l) => [String(l._id), l]));
 
   const reversedIds = new Set(
-    payments
-      .filter((p) => p.entryKind === "reversal" && p.reversedPaymentId)
+    reversals
+      .filter((p) => p.reversedPaymentId)
       .map((p) => String(p.reversedPaymentId))
   );
 
@@ -140,6 +153,7 @@ export async function recordPayment(input: RecordPaymentInput) {
         interestAllocatedPaise: p.interestAllocatedPaise,
         feeAllocatedPaise: p.feeAllocatedPaise,
         creditAppliedPaise: p.creditAppliedPaise,
+        excessCreditPaise: p.excessCreditPaise ?? 0,
         paymentDate: p.paymentDate,
       }));
 
@@ -170,6 +184,7 @@ export async function recordPayment(input: RecordPaymentInput) {
       let interestAllocatedPaise = 0;
       let feeAllocatedPaise = 0;
       let creditAppliedPaise = 0;
+      let excessCreditPaise = 0;
 
       if (parsed.data.paymentType === "fee") {
         // Explicit agreed fee payment (or if fee assessed & paid simultaneously)
@@ -205,10 +220,36 @@ export async function recordPayment(input: RecordPaymentInput) {
           asOfDate: parsed.data.paymentDate,
           timeZone,
         });
-        const accruedUnpaidInterestPaise = Math.max(
+        let accruedUnpaidInterestPaise = Math.max(
           0,
           accruedTotal - ledger.totalInterestPaidPaise
         );
+
+        const schedule = generateInterestSchedule({
+          loan: calcLoan,
+          entries,
+          asOfDate: parsed.data.paymentDate,
+          timeZone,
+        });
+        const remainingScheduledInterestPaise = loan.tenurePeriods
+          ? schedule.reduce((sum, s) => sum + s.unpaidInterestPaise, 0)
+          : undefined;
+
+        if (
+          parsed.data.paymentType === "emi" &&
+          (loan.interestMethod === "emi_reducing" || loan.interestMethod === "emi_flat")
+        ) {
+          const nextUnpaidPeriod = schedule.find(
+            (s) => s.unpaidInterestPaise > 0 || s.unpaidPrincipalPaise > 0
+          );
+          if (nextUnpaidPeriod) {
+            accruedUnpaidInterestPaise = Math.max(
+              accruedUnpaidInterestPaise,
+              nextUnpaidPeriod.unpaidInterestPaise
+            );
+          }
+        }
+
         const agreedFeesDuePaise = Math.max(
           0,
           ledger.totalFeesAssessedPaise - ledger.totalFeesPaidPaise
@@ -230,14 +271,19 @@ export async function recordPayment(input: RecordPaymentInput) {
           amountPaise,
           outstandingPrincipalPaise,
           accruedUnpaidInterestPaise,
+          remainingScheduledInterestPaise,
           agreedFeesDuePaise,
-          allocationOrder: loan.allocationOrder,
+          allocationOrder:
+            parsed.data.paymentType === "emi"
+              ? "fees_interest_principal"
+              : loan.allocationOrder,
           customAllocation: customAlloc,
         });
 
         principalAllocatedPaise = alloc.principalAllocatedPaise;
         interestAllocatedPaise = alloc.interestAllocatedPaise;
         feeAllocatedPaise = alloc.feeAllocatedPaise;
+        excessCreditPaise = alloc.unallocatedCreditPaise;
       }
 
       const year = paymentDateUTC.getUTCFullYear();
@@ -258,6 +304,7 @@ export async function recordPayment(input: RecordPaymentInput) {
             interestAllocatedPaise,
             feeAllocatedPaise,
             creditAppliedPaise,
+            excessCreditPaise,
             paymentDate: paymentDateUTC,
             method: parsed.data.method,
             reference: parsed.data.reference || "",
@@ -280,6 +327,7 @@ export async function recordPayment(input: RecordPaymentInput) {
           interestAllocatedPaise,
           feeAllocatedPaise,
           creditAppliedPaise,
+          excessCreditPaise,
           paymentDate: paymentDateUTC,
         },
       ];
@@ -414,6 +462,7 @@ export async function reversePayment(input: ReversePaymentInput) {
             interestAllocatedPaise: -original.interestAllocatedPaise,
             feeAllocatedPaise: -original.feeAllocatedPaise,
             creditAppliedPaise: -original.creditAppliedPaise,
+            excessCreditPaise: -(original.excessCreditPaise ?? 0),
             paymentDate: reversalDateUTC,
             method: original.method,
             reference: `REV-OF-${original.receiptNumber}`,
@@ -458,6 +507,7 @@ export async function reversePayment(input: ReversePaymentInput) {
           interestAllocatedPaise: p.interestAllocatedPaise,
           feeAllocatedPaise: p.feeAllocatedPaise,
           creditAppliedPaise: p.creditAppliedPaise,
+          excessCreditPaise: p.excessCreditPaise ?? 0,
           paymentDate: p.paymentDate,
         })),
         asOfDate: toBusinessDateKey(new Date(), timeZone),

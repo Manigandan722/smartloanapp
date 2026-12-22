@@ -10,10 +10,14 @@ import {
   RotateCcw,
   Calculator,
 } from "lucide-react";
-import { recordPayment, reversePayment } from "@/actions/payments";
-import { getSettlementQuoteAction } from "@/actions/loans";
+import {
+  usePaymentsQuery,
+  useRecordPaymentMutation,
+  useReversePaymentMutation,
+  useSettlementQuoteQuery,
+} from "@/hooks/useLoanManagerQueries";
+import { useDebounce } from "@/hooks/useDebounce";
 import { formatINR } from "@/lib/calculations/money";
-import { downloadPaymentReceiptPDF } from "@/lib/exports/pdf";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +53,8 @@ export interface ActiveLoanOption {
   customerName: string;
   outstandingPrincipalPaise: number;
   scheduledPeriodInterestPaise: number;
+  collectionType?: string;
+  emiAmountPaise?: number;
 }
 
 export function PaymentsClient({
@@ -66,12 +72,21 @@ export function PaymentsClient({
 }) {
   const router = useRouter();
   const [search, setSearch] = React.useState("");
+  const debouncedSearch = useDebounce(search, 250);
   const [modalOpen, setModalOpen] = React.useState(Boolean(openNewByDefault));
+
+  const { data: payments = initialPayments } = usePaymentsQuery(
+    debouncedSearch,
+    initialPayments,
+    debouncedSearch === ""
+  );
+  const recordPaymentMutation = useRecordPaymentMutation();
+  const reversePaymentMutation = useReversePaymentMutation();
 
   const [loanId, setLoanId] = React.useState(activeLoans[0]?.id || "");
   const [paymentType, setPaymentType] = React.useState<
-    "interest" | "principal" | "partial" | "settlement" | "fee" | "credit"
-  >("interest");
+    "interest" | "principal" | "partial" | "emi" | "settlement" | "fee" | "credit"
+  >(activeLoans[0]?.collectionType === "emi" ? "emi" : "interest");
   const [amountRupees, setAmountRupees] = React.useState("");
   const [paymentDate, setPaymentDate] = React.useState(todayKey);
   const [method, setMethod] = React.useState<"cash" | "upi" | "bank_transfer" | "cheque" | "other">("cash");
@@ -86,82 +101,108 @@ export function PaymentsClient({
   const [revBusy, setRevBusy] = React.useState(false);
   const [revError, setRevError] = React.useState("");
 
-  const selectedLoan = activeLoans.find((l) => l.id === loanId);
+  const selectedLoan = React.useMemo(
+    () => activeLoans.find((l) => l.id === loanId),
+    [activeLoans, loanId]
+  );
+
+  const { data: settlementQuote } = useSettlementQuoteQuery(
+    modalOpen && paymentType === "settlement" ? loanId : "",
+    paymentDate,
+    undefined,
+    false
+  );
 
   React.useEffect(() => {
     if (!modalOpen || !loanId) return;
     if (paymentType === "settlement") {
-      getSettlementQuoteAction(loanId, paymentDate).then((res) => {
-        if (res.ok) {
-          setAmountRupees(String(res.quote.totalSettlementPaise / 100));
-          setQuoteInfo(
-            `Settlement Quote: Principal ${formatINR(res.quote.outstandingPrincipalPaise)} + Interest ${formatINR(res.quote.accruedUnpaidInterestPaise)} + Fees ${formatINR(res.quote.agreedFeesDuePaise)} - Credits ${formatINR(res.quote.creditsAvailablePaise)}`
-          );
-        }
-      });
+      if (settlementQuote) {
+        setAmountRupees(String(settlementQuote.totalSettlementPaise / 100));
+        setQuoteInfo(
+          `Settlement Quote: Principal ${formatINR(settlementQuote.outstandingPrincipalPaise)} + Interest ${formatINR(settlementQuote.accruedUnpaidInterestPaise)} + Fees ${formatINR(settlementQuote.agreedFeesDuePaise)} - Credits ${formatINR(settlementQuote.creditsAvailablePaise)}`
+        );
+      }
     } else {
       setQuoteInfo("");
-      if (paymentType === "interest" && selectedLoan && !amountRupees) {
+      if (paymentType === "emi" && selectedLoan?.emiAmountPaise && !amountRupees) {
+        setAmountRupees(String(selectedLoan.emiAmountPaise / 100));
+      } else if (paymentType === "interest" && selectedLoan && !amountRupees) {
         setAmountRupees(String(selectedLoan.scheduledPeriodInterestPaise / 100));
       }
     }
-  }, [modalOpen, loanId, paymentType, paymentDate, selectedLoan, amountRupees]);
+  }, [modalOpen, loanId, paymentType, selectedLoan, amountRupees, settlementQuote]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    const res = await recordPayment({
+  const handleSubmit = React.useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setError("");
+      setBusy(true);
+      const res = await recordPaymentMutation.mutateAsync({
+        loanId,
+        paymentType,
+        amountRupees: Number(amountRupees),
+        paymentDate,
+        method,
+        reference,
+        notes,
+      });
+      setBusy(false);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setModalOpen(false);
+      setAmountRupees("");
+      setReference("");
+      setNotes("");
+      router.refresh();
+    },
+    [
+      amountRupees,
       loanId,
-      paymentType,
-      amountRupees: Number(amountRupees),
-      paymentDate,
       method,
-      reference,
       notes,
-    });
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setModalOpen(false);
-    setAmountRupees("");
-    setReference("");
-    setNotes("");
-    router.refresh();
-  };
+      paymentDate,
+      paymentType,
+      recordPaymentMutation,
+      reference,
+      router,
+    ]
+  );
 
-  const handleReverse = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!revTarget) return;
-    setRevError("");
-    setRevBusy(true);
-    const res = await reversePayment({
-      paymentId: revTarget.id,
-      reason: revReason,
-      reversalDate: todayKey,
-    });
-    setRevBusy(false);
-    if (!res.ok) {
-      setRevError(res.error);
-      return;
-    }
-    setRevTarget(null);
-    setRevReason("");
-    router.refresh();
-  };
+  const handleReverse = React.useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!revTarget) return;
+      setRevError("");
+      setRevBusy(true);
+      const res = await reversePaymentMutation.mutateAsync({
+        paymentId: revTarget.id,
+        reason: revReason,
+        reversalDate: todayKey,
+      });
+      setRevBusy(false);
+      if (!res.ok) {
+        setRevError(res.error);
+        return;
+      }
+      setRevTarget(null);
+      setRevReason("");
+      router.refresh();
+    },
+    [revReason, revTarget, reversePaymentMutation, router, todayKey]
+  );
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return initialPayments;
-    return initialPayments.filter(
+    if (!q) return payments;
+    return payments.filter(
       (p) =>
         p.customerName.toLowerCase().includes(q) ||
         p.loanNumber.toLowerCase().includes(q) ||
         p.receiptNumber.toLowerCase().includes(q)
     );
-  }, [initialPayments, search]);
+  }, [payments, search]);
 
   return (
     <div className="space-y-5">
@@ -273,7 +314,10 @@ export function PaymentsClient({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() =>
+                        onClick={async () => {
+                          const { downloadPaymentReceiptPDF } = await import(
+                            "@/lib/exports/pdf"
+                          );
                           downloadPaymentReceiptPDF({
                             businessName: business.businessName,
                             businessAddress: business.businessAddress,
@@ -292,8 +336,8 @@ export function PaymentsClient({
                             feeAllocatedPaise: p.feeAllocatedPaise,
                             notes: p.notes,
                             recordedBy: p.createdByName,
-                          })
-                        }
+                          });
+                        }}
                         title="Download Receipt PDF"
                       >
                         <Download className="h-3.5 w-3.5" />
@@ -361,19 +405,22 @@ export function PaymentsClient({
               <Select
                 id="rec-type"
                 value={paymentType}
-                onChange={(e) =>
+                onChange={(e) => {
                   setPaymentType(
                     e.target.value as
                       | "interest"
                       | "principal"
                       | "partial"
+                      | "emi"
                       | "settlement"
                       | "fee"
                       | "credit"
-                  )
-                }
+                  );
+                  setAmountRupees("");
+                }}
               >
                 <option value="interest">Interest Payment</option>
+                <option value="emi">EMI Installment (Interest + Principal)</option>
                 <option value="principal">Principal Repayment</option>
                 <option value="partial">Partial Payment (Auto-Allocate)</option>
                 <option value="settlement">Full Loan Settlement</option>

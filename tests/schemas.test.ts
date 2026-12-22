@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createLoanSchema } from "@/schemas/loan";
+import { createLoanSchema, modifyLoanSchema } from "@/schemas/loan";
 import { reversePaymentSchema } from "@/schemas/payment";
 import { customerSchema } from "@/schemas/customer";
 
@@ -83,5 +83,98 @@ describe("Zod Validation Schemas", () => {
         address: "AB",
       }).success
     ).toBe(false);
+  });
+
+  it("enforces EMI tenure months and monthly collection frequency for EMI loans", () => {
+    const missingTenure = createLoanSchema.safeParse({
+      customerId: "cust123",
+      principalRupees: 100000,
+      ratePercent: 2,
+      ratePeriod: "per_month",
+      collectionFrequency: "monthly",
+      interestMethod: "emi_reducing",
+      collectionType: "emi",
+      dayCountConvention: "30_360",
+      roundingMode: "nearest_rupee",
+      gracePeriodDays: 5,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: "fees_interest_principal",
+      earlySettlementRule: "pro_rata_days",
+      startDate: "2026-12-01",
+      conventionConfirmed: true,
+    });
+    expect(missingTenure.success).toBe(false);
+
+    const validEmi = createLoanSchema.safeParse({
+      customerId: "cust123",
+      principalRupees: 100000,
+      ratePercent: 2,
+      ratePeriod: "per_month",
+      collectionFrequency: "monthly",
+      interestMethod: "emi_reducing",
+      collectionType: "emi",
+      dayCountConvention: "30_360",
+      roundingMode: "nearest_rupee",
+      gracePeriodDays: 5,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: "fees_interest_principal",
+      earlySettlementRule: "pro_rata_days",
+      startDate: "2026-12-01",
+      tenurePeriods: 24,
+      conventionConfirmed: true,
+    });
+    expect(validEmi.success).toBe(true);
+  });
+
+  it("validates alreadyPaidPrincipalRupees on create and modifyLoanSchema reductions", () => {
+    const overpaid = createLoanSchema.safeParse({
+      customerId: "cust123",
+      principalRupees: 100000,
+      alreadyPaidPrincipalRupees: 120000,
+      ratePercent: 2,
+      ratePeriod: "per_month",
+      collectionFrequency: "monthly",
+      interestMethod: "simple_reducing",
+      collectionType: "interest_only",
+      dayCountConvention: "30_360",
+      roundingMode: "nearest_rupee",
+      gracePeriodDays: 5,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: "fees_interest_principal",
+      earlySettlementRule: "pro_rata_days",
+      startDate: "2026-12-01",
+      conventionConfirmed: true,
+    });
+    expect(overpaid.success).toBe(false);
+
+    const validModify = modifyLoanSchema.safeParse({
+      loanId: "loan123",
+      principalRupees: 100000,
+      additionalPaidPrincipalRupees: 20000,
+      additionalPaidInterestRupees: 2000,
+      ratePercent: 2,
+      ratePeriod: "per_month",
+      collectionFrequency: "monthly",
+      interestMethod: "simple_reducing",
+      collectionType: "interest_only",
+      dayCountConvention: "30_360",
+      roundingMode: "nearest_rupee",
+      gracePeriodDays: 5,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: "fees_interest_principal",
+      earlySettlementRule: "pro_rata_days",
+      startDate: "2026-12-01",
+      modificationReason: "Recorded prior ₹20,000 paid to reduce loan",
+      conventionConfirmed: true,
+    });
+    expect(validModify.success).toBe(true);
   });
 });

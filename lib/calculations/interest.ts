@@ -32,6 +32,7 @@ export interface LedgerEntryForCalc {
   interestAllocatedPaise: number;
   feeAllocatedPaise: number;
   creditAppliedPaise: number;
+  excessCreditPaise?: number;
   paymentDate: Date | string;
 }
 
@@ -198,6 +199,7 @@ export function summarizeLedger(entries: LedgerEntryForCalc[]) {
   let netFeesAssessedPaise = 0;
   let netFeesPaidPaise = 0;
   let netCreditsPaise = 0;
+  let netCashPaidPaise = 0;
   let lastPaymentDate: Date | null = null;
 
   for (const entry of entries) {
@@ -205,6 +207,7 @@ export function summarizeLedger(entries: LedgerEntryForCalc[]) {
       netFeesAssessedPaise += entry.amountPaise;
       continue;
     }
+    netCashPaidPaise += entry.amountPaise;
     if (entry.entryKind === "credit_note" || entry.paymentType === "credit") {
       netCreditsPaise += entry.amountPaise;
       continue;
@@ -213,6 +216,7 @@ export function summarizeLedger(entries: LedgerEntryForCalc[]) {
     netPrincipalPaidPaise += entry.principalAllocatedPaise;
     netInterestPaidPaise += entry.interestAllocatedPaise;
     netFeesPaidPaise += entry.feeAllocatedPaise;
+    netCreditsPaise += entry.excessCreditPaise ?? 0;
     netCreditsPaise -= entry.creditAppliedPaise;
 
     if (entry.entryKind === "payment" && entry.amountPaise > 0) {
@@ -232,6 +236,7 @@ export function summarizeLedger(entries: LedgerEntryForCalc[]) {
     totalFeesAssessedPaise: Math.max(0, netFeesAssessedPaise),
     totalFeesPaidPaise: Math.max(0, netFeesPaidPaise),
     totalCreditsPaise: Math.max(0, netCreditsPaise),
+    totalCashPaidPaise: Math.max(0, netCashPaidPaise),
     lastPaymentDate,
   };
 }
@@ -260,7 +265,7 @@ export function calculateAccruedInterestUpToDate(params: {
   const endUTC = parseBusinessDateUTC(asOfDate, timeZone);
   if (diffDaysUTC(startUTC, endUTC) <= 0) return 0;
 
-  if (loan.interestMethod === "simple_original") {
+  if (loan.interestMethod === "simple_original" || loan.interestMethod === "emi_flat") {
     if (applyEarlySettlementRule && loan.earlySettlementRule === "full_period") {
       const monthsStep = loan.collectionFrequency === "monthly" ? 1 : 12;
       let cursor = startUTC;
@@ -407,7 +412,226 @@ export function calculateAccruedInterestUpToDate(params: {
 }
 
 /**
- * Generates an interest schedule for display, overdue detection, and reminders.
+ * Returns the effective monthly interest rate as a decimal (e.g. 2% per month -> 0.02, 12% per year -> 0.01).
+ */
+export function getMonthlyRateDecimal(
+  ratePercent: number,
+  ratePeriod: RatePeriod
+): number {
+  if (ratePercent <= 0) return 0;
+  return ratePeriod === "per_month" ? ratePercent / 100 : ratePercent / 1200;
+}
+
+/**
+ * Calculates the Equated Monthly Installment (EMI) in integer paise.
+ */
+export function calculateMonthlyEmiPaise(params: {
+  principalPaise: number;
+  ratePercent: number;
+  ratePeriod: RatePeriod;
+  tenureMonths: number;
+  roundingMode?: RoundingMode;
+  interestMethod?: InterestMethod;
+}): number {
+  const {
+    principalPaise,
+    ratePercent,
+    ratePeriod,
+    tenureMonths,
+    roundingMode = "nearest_rupee",
+    interestMethod = "emi_reducing",
+  } = params;
+
+  if (principalPaise <= 0 || tenureMonths <= 0) return 0;
+
+  if (interestMethod === "emi_flat") {
+    const totalFlatInterestPaise =
+      ratePercent <= 0
+        ? 0
+        : roundPaise(
+            multiplyPaiseByRate(
+              principalPaise,
+              tenureMonths,
+              ratePeriod === "per_month" ? 1 : 12,
+              ratePercent
+            ),
+            roundingMode
+          );
+    return roundPaise((principalPaise + totalFlatInterestPaise) / tenureMonths, roundingMode);
+  }
+
+  const r = getMonthlyRateDecimal(ratePercent, ratePeriod);
+  if (r <= 0) {
+    return roundPaise(principalPaise / tenureMonths, roundingMode);
+  }
+  const factor = Math.pow(1 + r, tenureMonths);
+  const rawEmi = (principalPaise * r * factor) / (factor - 1);
+  return roundPaise(rawEmi, roundingMode);
+}
+
+/**
+ * Generates a full EMI amortization summary & schedule (principal + interest per month).
+ * Supports both reducing-balance EMI ("emi_reducing") and flat-rate EMI ("emi_flat").
+ */
+export function calculateEmiSummary(params: {
+  loan: LoanForCalc;
+  entries?: LedgerEntryForCalc[];
+  asOfDate?: Date | string;
+  timeZone?: string;
+}): {
+  monthlyEmiPaise: number;
+  totalInterestPaise: number;
+  totalPayablePaise: number;
+  schedule: InterestSchedulePeriod[];
+} {
+  const {
+    loan,
+    entries = [],
+    asOfDate = loan.startDate,
+    timeZone = DEFAULT_TIMEZONE,
+  } = params;
+
+  const tenureMonths = Math.max(1, loan.tenurePeriods ?? 12);
+  const startUTC = parseBusinessDateUTC(loan.startDate, timeZone);
+  const todayUTC = parseBusinessDateUTC(asOfDate, timeZone);
+  const ledger = summarizeLedger(entries);
+  const isFlatEmi = loan.interestMethod === "emi_flat";
+
+  const monthlyEmiPaise = calculateMonthlyEmiPaise({
+    principalPaise: loan.principalPaise,
+    ratePercent: loan.ratePercent,
+    ratePeriod: loan.ratePeriod,
+    tenureMonths,
+    roundingMode: loan.roundingMode,
+    interestMethod: isFlatEmi ? "emi_flat" : "emi_reducing",
+  });
+
+  const totalFlatInterestPaise =
+    isFlatEmi && loan.ratePercent > 0
+      ? roundPaise(
+          multiplyPaiseByRate(
+            loan.principalPaise,
+            tenureMonths,
+            loan.ratePeriod === "per_month" ? 1 : 12,
+            loan.ratePercent
+          ),
+          loan.roundingMode
+        )
+      : 0;
+  const flatMonthlyInterestBase = isFlatEmi
+    ? roundPaise(totalFlatInterestPaise / tenureMonths, loan.roundingMode)
+    : 0;
+  const flatMonthlyPrincipalBase = isFlatEmi
+    ? roundPaise(loan.principalPaise / tenureMonths, loan.roundingMode)
+    : 0;
+
+  let remainingFlatInterest = totalFlatInterestPaise;
+  let remainingBalance = loan.principalPaise;
+  let remainingInterestPaid = ledger.totalInterestPaidPaise;
+  let remainingPrincipalPaid = ledger.totalPrincipalPaidPaise;
+  let totalInterestPaise = 0;
+  let totalPayablePaise = 0;
+
+  const schedule: InterestSchedulePeriod[] = [];
+
+  for (let i = 1; i <= tenureMonths; i++) {
+    const periodStart = addMonthsUTC(startUTC, i - 1);
+    const dueDate = addMonthsUTC(startUTC, i);
+    const daysInPeriod = diffDaysUTC(periodStart, dueDate);
+
+    const principalBasisPaise = isFlatEmi ? loan.principalPaise : remainingBalance;
+
+    let scheduledInterestPaise = 0;
+    let scheduledPrincipalPaise = 0;
+
+    if (isFlatEmi) {
+      scheduledInterestPaise =
+        i === tenureMonths
+          ? remainingFlatInterest
+          : Math.min(remainingFlatInterest, flatMonthlyInterestBase);
+      remainingFlatInterest = Math.max(0, remainingFlatInterest - scheduledInterestPaise);
+
+      scheduledPrincipalPaise =
+        i === tenureMonths
+          ? remainingBalance
+          : Math.min(remainingBalance, flatMonthlyPrincipalBase);
+    } else {
+      const rawMonthlyInterest =
+        loan.ratePercent <= 0 || remainingBalance <= 0
+          ? 0
+          : multiplyPaiseByRate(
+              remainingBalance,
+              1,
+              loan.ratePeriod === "per_month" ? 1 : 12,
+              loan.ratePercent
+            );
+      scheduledInterestPaise = roundPaise(rawMonthlyInterest, loan.roundingMode);
+
+      scheduledPrincipalPaise =
+        i === tenureMonths
+          ? remainingBalance
+          : Math.min(remainingBalance, Math.max(0, monthlyEmiPaise - scheduledInterestPaise));
+    }
+
+    const totalInstallmentPaise = scheduledPrincipalPaise + scheduledInterestPaise;
+    const closingBalancePaise = Math.max(0, remainingBalance - scheduledPrincipalPaise);
+
+    totalInterestPaise += scheduledInterestPaise;
+    totalPayablePaise += totalInstallmentPaise;
+    remainingBalance = closingBalancePaise;
+
+    const paidInterestPaise = Math.min(scheduledInterestPaise, remainingInterestPaid);
+    remainingInterestPaid = Math.max(0, remainingInterestPaid - paidInterestPaise);
+    const unpaidInterestPaise = Math.max(0, scheduledInterestPaise - paidInterestPaise);
+
+    const paidPrincipalPaise = Math.min(scheduledPrincipalPaise, remainingPrincipalPaid);
+    remainingPrincipalPaid = Math.max(0, remainingPrincipalPaid - paidPrincipalPaise);
+    const unpaidPrincipalPaise = Math.max(0, scheduledPrincipalPaise - paidPrincipalPaise);
+
+    let status: InterestSchedulePeriod["status"];
+    if (unpaidInterestPaise === 0 && unpaidPrincipalPaise === 0) {
+      status = "paid";
+    } else if (paidInterestPaise > 0 || paidPrincipalPaise > 0) {
+      status =
+        diffDaysUTC(addDaysUTC(dueDate, loan.gracePeriodDays), todayUTC) > 0
+          ? "overdue"
+          : "partial";
+    } else if (diffDaysUTC(addDaysUTC(dueDate, loan.gracePeriodDays), todayUTC) > 0) {
+      status = "overdue";
+    } else if (diffDaysUTC(dueDate, todayUTC) >= 0) {
+      status = "due";
+    } else {
+      status = "upcoming";
+    }
+
+    schedule.push({
+      periodNumber: i,
+      periodStart: formatUTCDateKey(periodStart),
+      dueDate: formatUTCDateKey(dueDate),
+      principalBasisPaise,
+      scheduledInterestPaise,
+      scheduledPrincipalPaise,
+      totalInstallmentPaise,
+      paidInterestPaise,
+      paidPrincipalPaise,
+      unpaidInterestPaise,
+      unpaidPrincipalPaise,
+      closingBalancePaise,
+      daysInPeriod,
+      status,
+    });
+  }
+
+  return {
+    monthlyEmiPaise,
+    totalInterestPaise,
+    totalPayablePaise,
+    schedule,
+  };
+}
+
+/**
+ * Generates an interest (or EMI amortization) schedule for display, overdue detection, and reminders.
  */
 export function generateInterestSchedule(params: {
   loan: LoanForCalc;
@@ -423,6 +647,15 @@ export function generateInterestSchedule(params: {
     timeZone = DEFAULT_TIMEZONE,
     periodsToGenerate = loan.tenurePeriods ?? 12,
   } = params;
+
+  if (loan.interestMethod === "emi_reducing" || loan.interestMethod === "emi_flat") {
+    return calculateEmiSummary({
+      loan,
+      entries,
+      asOfDate,
+      timeZone,
+    }).schedule;
+  }
 
   const startUTC = parseBusinessDateUTC(loan.startDate, timeZone);
   const todayUTC = parseBusinessDateUTC(asOfDate, timeZone);
@@ -505,8 +738,13 @@ export function generateInterestSchedule(params: {
       dueDate: formatUTCDateKey(dueDate),
       principalBasisPaise,
       scheduledInterestPaise,
+      scheduledPrincipalPaise: 0,
+      totalInstallmentPaise: scheduledInterestPaise,
       paidInterestPaise,
+      paidPrincipalPaise: 0,
       unpaidInterestPaise,
+      unpaidPrincipalPaise: 0,
+      closingBalancePaise: principalBasisPaise,
       daysInPeriod,
       status,
     });
@@ -517,6 +755,51 @@ export function generateInterestSchedule(params: {
   }
 
   return schedule;
+}
+
+export function computeOverpaymentSummary(params: {
+  loan: LoanForCalc;
+  entries: LedgerEntryForCalc[];
+  schedule: InterestSchedulePeriod[];
+  timeZone?: string;
+}) {
+  const { loan, entries, schedule, timeZone = DEFAULT_TIMEZONE } = params;
+  const ledger = summarizeLedger(entries);
+  const scheduledTotalInterestPaise = schedule.reduce(
+    (sum, p) => sum + p.scheduledInterestPaise,
+    0
+  );
+  const baseScheduleInterestPaise =
+    loan.tenurePeriods && scheduledTotalInterestPaise === 0
+      ? generateInterestSchedule({
+          loan,
+          entries: [],
+          asOfDate: loan.startDate,
+          timeZone,
+        }).reduce((sum, p) => sum + p.scheduledInterestPaise, 0)
+      : scheduledTotalInterestPaise;
+
+  const effectiveScheduleInterestPaise =
+    scheduledTotalInterestPaise > 0
+      ? scheduledTotalInterestPaise
+      : baseScheduleInterestPaise;
+
+  const excessInterestOverSchedulePaise = loan.tenurePeriods
+    ? Math.max(0, ledger.totalInterestPaidPaise - effectiveScheduleInterestPaise)
+    : 0;
+
+  return {
+    ...ledger,
+    scheduledTotalInterestPaise: effectiveScheduleInterestPaise,
+    effectiveInterestPaidPaise: Math.max(
+      0,
+      ledger.totalInterestPaidPaise - excessInterestOverSchedulePaise
+    ),
+    effectiveCreditsPaise: Math.max(
+      0,
+      ledger.totalCreditsPaise + excessInterestOverSchedulePaise
+    ),
+  };
 }
 
 /**
@@ -530,10 +813,16 @@ export function calculateSettlementQuote(params: {
   timeZone?: string;
 }): SettlementQuote {
   const { loan, entries, asOfDate, timeZone = DEFAULT_TIMEZONE } = params;
-  const ledger = summarizeLedger(entries);
+  const schedule = generateInterestSchedule({
+    loan,
+    entries,
+    asOfDate,
+    timeZone,
+  });
+  const summary = computeOverpaymentSummary({ loan, entries, schedule });
   const outstandingPrincipalPaise = Math.max(
     0,
-    loan.principalPaise - ledger.totalPrincipalPaidPaise
+    loan.principalPaise - summary.totalPrincipalPaidPaise
   );
 
   const totalAccrued = calculateAccruedInterestUpToDate({
@@ -546,13 +835,13 @@ export function calculateSettlementQuote(params: {
 
   const accruedUnpaidInterestPaise = Math.max(
     0,
-    totalAccrued - ledger.totalInterestPaidPaise
+    totalAccrued - summary.totalInterestPaidPaise
   );
   const agreedFeesDuePaise = Math.max(
     0,
-    ledger.totalFeesAssessedPaise - ledger.totalFeesPaidPaise
+    summary.totalFeesAssessedPaise - summary.totalFeesPaidPaise
   );
-  const creditsAvailablePaise = ledger.totalCreditsPaise;
+  const creditsAvailablePaise = summary.effectiveCreditsPaise;
 
   const rawTotal =
     outstandingPrincipalPaise +
@@ -570,7 +859,15 @@ export function calculateSettlementQuote(params: {
     agreedFeesDuePaise,
     creditsAvailablePaise,
     totalSettlementPaise,
-    breakdownNote: `${loan.interestMethod === "simple_reducing" ? "Reducing" : "Original"} principal, ${loan.dayCountConvention.replace("_", "/")} day-count, ${loan.earlySettlementRule.replace(/_/g, " ")} rule`,
+    breakdownNote: `${
+      loan.interestMethod === "emi_flat"
+        ? "Flat-rate EMI"
+        : loan.interestMethod === "emi_reducing"
+          ? "Reducing-balance EMI"
+          : loan.interestMethod === "simple_reducing"
+            ? "Reducing"
+            : "Original"
+    } principal, ${loan.dayCountConvention.replace("_", "/")} day-count, ${loan.earlySettlementRule.replace(/_/g, " ")} rule`,
   };
 }
 
@@ -582,6 +879,7 @@ export function allocatePayment(params: {
   amountPaise: number;
   outstandingPrincipalPaise: number;
   accruedUnpaidInterestPaise: number;
+  remainingScheduledInterestPaise?: number;
   agreedFeesDuePaise: number;
   allocationOrder: AllocationOrder;
   customAllocation?: {
@@ -600,6 +898,7 @@ export function allocatePayment(params: {
     amountPaise,
     outstandingPrincipalPaise,
     accruedUnpaidInterestPaise,
+    remainingScheduledInterestPaise,
     agreedFeesDuePaise,
     allocationOrder,
     customAllocation,
@@ -638,6 +937,17 @@ export function allocatePayment(params: {
   }
 
   if (paymentType === "interest") {
+    if (
+      remainingScheduledInterestPaise !== undefined &&
+      amountPaise > remainingScheduledInterestPaise
+    ) {
+      return {
+        principalAllocatedPaise: 0,
+        interestAllocatedPaise: remainingScheduledInterestPaise,
+        feeAllocatedPaise: 0,
+        unallocatedCreditPaise: amountPaise - remainingScheduledInterestPaise,
+      };
+    }
     return {
       principalAllocatedPaise: 0,
       interestAllocatedPaise: amountPaise,
@@ -738,20 +1048,21 @@ export function reconcileLoanFromLedger(params: {
     explicitSettled = false,
   } = params;
 
-  const ledger = summarizeLedger(entries);
-  const outstandingPrincipalPaise = Math.max(
-    0,
-    loan.principalPaise - ledger.totalPrincipalPaidPaise
-  );
-
   const schedule = generateInterestSchedule({
     loan,
     entries,
     asOfDate,
     timeZone,
   });
+  const summary = computeOverpaymentSummary({ loan, entries, schedule });
+  const outstandingPrincipalPaise = Math.max(
+    0,
+    loan.principalPaise - summary.totalPrincipalPaidPaise
+  );
 
-  const firstUnpaidPeriod = schedule.find((p) => p.unpaidInterestPaise > 0);
+  const firstUnpaidPeriod = schedule.find(
+    (p) => p.unpaidInterestPaise > 0 || p.unpaidPrincipalPaise > 0
+  );
   const hasOverdue = schedule.some((p) => p.status === "overdue");
   const startUTC = parseBusinessDateUTC(loan.startDate, timeZone);
   const monthsStep = loan.collectionFrequency === "monthly" ? 1 : 12;
@@ -764,14 +1075,19 @@ export function reconcileLoanFromLedger(params: {
   if (explicitSettled || loan.settledAt) {
     status = outstandingPrincipalPaise === 0 ? "settled" : hasOverdue ? "overdue" : "active";
   } else if (outstandingPrincipalPaise === 0) {
-    const unpaid = schedule.reduce((acc, p) => acc + p.unpaidInterestPaise, 0);
+    const unpaid = schedule.reduce(
+      (acc, p) => acc + p.unpaidInterestPaise + p.unpaidPrincipalPaise,
+      0
+    );
     status = unpaid === 0 ? "closed" : hasOverdue ? "overdue" : "active";
   } else if (hasOverdue) {
     status = "overdue";
   }
 
   return {
-    ...ledger,
+    ...summary,
+    totalInterestPaidPaise: summary.effectiveInterestPaidPaise,
+    totalCreditsPaise: summary.effectiveCreditsPaise,
     outstandingPrincipalPaise,
     nextDueDate,
     status,

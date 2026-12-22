@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
 import {
   Download,
   FileSpreadsheet,
@@ -10,6 +9,7 @@ import {
   FileText,
   IndianRupee,
 } from "lucide-react";
+import { useReportsQuery } from "@/hooks/useLoanManagerQueries";
 import {
   ResponsiveContainer,
   BarChart,
@@ -20,8 +20,6 @@ import {
   Tooltip,
 } from "recharts";
 import { formatINR } from "@/lib/calculations/money";
-import { downloadFinancialReportPDF } from "@/lib/exports/pdf";
-import { downloadExcelReport } from "@/lib/exports/excel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -122,7 +120,7 @@ const REPORT_CARDS: Array<{
 ];
 
 export function ReportsClient({
-  data,
+  data: initialData,
   initialType,
   initialFrom,
   initialTo,
@@ -134,23 +132,44 @@ export function ReportsClient({
   initialTo: string;
   initialCustomerId: string;
 }) {
-  const router = useRouter();
   const [reportType, setReportType] = React.useState<ReportType>(initialType);
   const [fromDate, setFromDate] = React.useState(initialFrom);
   const [toDate, setToDate] = React.useState(initialTo);
   const [customerId, setCustomerId] = React.useState(initialCustomerId);
 
-  const applyFilters = (nextType: ReportType = reportType) => {
-    const params = new URLSearchParams({
-      type: nextType,
-      from: fromDate,
-      to: toDate,
-    });
-    if (customerId) params.set("customerId", customerId);
-    router.push(`/reports?${params.toString()}`);
-  };
+  const [appliedParams, setAppliedParams] = React.useState({
+    reportType: initialType,
+    fromDate: initialFrom,
+    toDate: initialTo,
+    customerId: initialCustomerId,
+  });
 
-  const handleExportPDF = () => {
+  const isInitialQuery =
+    appliedParams.reportType === initialType &&
+    appliedParams.fromDate === initialFrom &&
+    appliedParams.toDate === initialTo &&
+    appliedParams.customerId === initialCustomerId;
+
+  const { data = initialData, isFetching } = useReportsQuery(
+    appliedParams,
+    initialData,
+    isInitialQuery
+  );
+
+  const applyFilters = React.useCallback(
+    (nextType: ReportType = reportType) => {
+      setAppliedParams({
+        reportType: nextType,
+        fromDate,
+        toDate,
+        customerId,
+      });
+    },
+    [customerId, fromDate, reportType, toDate]
+  );
+
+  const handleExportPDF = React.useCallback(async () => {
+    const { downloadFinancialReportPDF } = await import("@/lib/exports/pdf");
     if (reportType === "outstanding") {
       const totalOut = data.outstandingRows.reduce(
         (s, r) => s + r.outstandingPrincipalPaise,
@@ -221,9 +240,10 @@ export function ReportsClient({
         { label: "Fees Collected", valuePaise: data.totals.totalFeesPaise },
       ],
     });
-  };
+  }, [data, fromDate, reportType, toDate]);
 
-  const handleExportExcel = async () => {
+  const handleExportExcel = React.useCallback(async () => {
+    const { downloadExcelReport } = await import("@/lib/exports/excel");
     if (reportType === "outstanding") {
       await downloadExcelReport({
         filename: `Outstanding_Report_${toDate}.xlsx`,
@@ -284,7 +304,7 @@ export function ReportsClient({
         notes: r.notes || "—",
       })),
     });
-  };
+  }, [data, fromDate, reportType, toDate]);
 
   return (
     <div className="space-y-6">
@@ -296,6 +316,9 @@ export function ReportsClient({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {isFetching && (
+            <span className="text-xs text-emerald-700 font-medium">Updating...</span>
+          )}
           <Button variant="outline" onClick={handleExportExcel}>
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
             Export Excel

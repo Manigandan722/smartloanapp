@@ -76,9 +76,14 @@ export async function syncLoanReminders(): Promise<{
       timeZone,
     });
 
-    const unpaidPeriods = schedule.filter((p) => p.unpaidInterestPaise > 0);
+    const unpaidPeriods = schedule.filter(
+      (p) => p.unpaidInterestPaise > 0 || p.unpaidPrincipalPaise > 0
+    );
     const hasOverdue = unpaidPeriods.some((p) => p.status === "overdue");
     const firstUnpaid = unpaidPeriods[0];
+    const firstUnpaidAmountPaise = firstUnpaid
+      ? firstUnpaid.unpaidInterestPaise + firstUnpaid.unpaidPrincipalPaise
+      : 0;
 
     // Keep Loan status/nextDueDate synced cleanly
     if (firstUnpaid) {
@@ -127,7 +132,7 @@ export async function syncLoanReminders(): Promise<{
       .replace(/\{\{customerName\}\}/g, customer?.name ?? "Customer")
       .replace(/\{\{businessName\}\}/g, settings.businessName)
       .replace(/\{\{loanNumber\}\}/g, loan.loanNumber)
-      .replace(/\{\{amount\}\}/g, formatINR(firstUnpaid.unpaidInterestPaise))
+      .replace(/\{\{amount\}\}/g, formatINR(firstUnpaidAmountPaise))
       .replace(/\{\{dueDate\}\}/g, formatBusinessDate(dueUTC, timeZone));
 
     const existing = await Reminder.findOne({
@@ -141,7 +146,7 @@ export async function syncLoanReminders(): Promise<{
         loanId: loan._id,
         customerId: loan.customerId,
         dueDate: dueUTC,
-        expectedAmountPaise: firstUnpaid.unpaidInterestPaise,
+        expectedAmountPaise: firstUnpaidAmountPaise,
         channel: "in_app",
         status: targetStatus,
         leadDays: leadDaysToUse,
@@ -150,7 +155,7 @@ export async function syncLoanReminders(): Promise<{
       upsertedReminders += 1;
     } else if (!["sent", "acknowledged", "paid", "dismissed"].includes(existing.status)) {
       existing.status = targetStatus;
-      existing.expectedAmountPaise = firstUnpaid.unpaidInterestPaise;
+      existing.expectedAmountPaise = firstUnpaidAmountPaise;
       existing.message = message;
       await existing.save();
     }

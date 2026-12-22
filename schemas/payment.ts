@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const recordPaymentSchema = z.object({
   loanId: z.string().min(1, "Select a loan"),
-  paymentType: z.enum(["interest", "principal", "partial", "settlement", "fee", "credit"]),
+  paymentType: z.enum(["interest", "principal", "partial", "emi", "settlement", "fee", "credit"]),
   amountRupees: z.coerce
     .number()
     .positive("Payment amount must be greater than ₹0")

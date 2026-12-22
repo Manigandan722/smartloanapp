@@ -10,7 +10,12 @@ export const settingsSchema = z.object({
   receiptPrefix: z.string().trim().min(2).max(20),
   defaultRatePeriod: z.enum(["per_month", "per_year"]),
   defaultCollectionFrequency: z.enum(["monthly", "yearly"]),
-  defaultInterestMethod: z.enum(["simple_original", "simple_reducing"]),
+  defaultInterestMethod: z.enum([
+    "simple_original",
+    "simple_reducing",
+    "emi_reducing",
+    "emi_flat",
+  ]),
   defaultDayCountConvention: z.enum(["30_360", "actual_365", "actual_actual"]),
   defaultRoundingMode: z.enum(["nearest_rupee", "exact_paise"]),
   defaultGracePeriodDays: z.coerce.number().int().min(0).max(90),

@@ -18,7 +18,9 @@ import {
   toBusinessDateKey,
 } from "@/lib/timezone";
 
-export async function getDashboardData(periodFilter: "this_month" | "this_year" | "all_time" = "this_month") {
+export async function getDashboardData(
+  periodFilter: "this_month" | "this_year" | "all_time" = "this_month"
+) {
   await requireAuth();
   await connectDB();
 
@@ -27,39 +29,130 @@ export async function getDashboardData(periodFilter: "this_month" | "this_year" 
   const todayKey = toBusinessDateKey(new Date(), timeZone);
   const todayUTC = parseBusinessDateUTC(todayKey, timeZone);
 
-  const [customers, loans, payments] = await Promise.all([
-    Customer.find({}).lean(),
-    Loan.find({}).lean(),
-    Payment.find({}).sort({ paymentDate: 1, createdAt: 1 }).lean(),
+  const monthStartUTC = new Date(
+    Date.UTC(todayUTC.getUTCFullYear(), todayUTC.getUTCMonth(), 1)
+  );
+  const yearStartUTC = new Date(Date.UTC(todayUTC.getUTCFullYear(), 0, 1));
+  const sixMonthsStartUTC = addMonthsUTC(monthStartUTC, -5);
+
+  const interestMatchStage =
+    periodFilter === "this_month"
+      ? { paymentDate: { $gte: monthStartUTC } }
+      : periodFilter === "this_year"
+        ? { paymentDate: { $gte: yearStartUTC } }
+        : {};
+
+  const [
+    totalCustomers,
+    loanStatusStats,
+    activeLoans,
+    interestAgg,
+    monthlyAgg,
+    recentPaymentDocs,
+  ] = await Promise.all([
+    Customer.countDocuments({}),
+    Loan.aggregate<{
+      _id: string;
+      count: number;
+      outstandingPrincipalPaise: number;
+    }>([
+      {
+        $group: {
+          _id: "$status",
+          count: { $sum: 1 },
+          outstandingPrincipalPaise: { $sum: "$outstandingPrincipalPaise" },
+        },
+      },
+    ]),
+    Loan.find({ status: { $in: ["active", "overdue"] } })
+      .select(
+        "loanNumber customerId principalPaise ratePercent ratePeriod collectionFrequency interestMethod dayCountConvention roundingMode gracePeriodDays allocationOrder earlySettlementRule startDate tenurePeriods settledAt outstandingPrincipalPaise"
+      )
+      .lean(),
+    Payment.aggregate<{ _id: null; total: number }>([
+      ...(Object.keys(interestMatchStage).length > 0
+        ? [{ $match: interestMatchStage }]
+        : []),
+      { $group: { _id: null, total: { $sum: "$interestAllocatedPaise" } } },
+    ]),
+    Payment.aggregate<{
+      _id: string;
+      principalPaise: number;
+      interestPaise: number;
+    }>([
+      { $match: { paymentDate: { $gte: sixMonthsStartUTC } } },
+      {
+        $group: {
+          _id: {
+            $dateToString: {
+              format: "%Y-%m",
+              date: "$paymentDate",
+              timezone: timeZone,
+            },
+          },
+          principalPaise: { $sum: "$principalAllocatedPaise" },
+          interestPaise: { $sum: "$interestAllocatedPaise" },
+        },
+      },
+    ]),
+    Payment.find({})
+      .select(
+        "receiptNumber loanId customerId paymentType entryKind amountPaise paymentDate method"
+      )
+      .sort({ paymentDate: -1, createdAt: -1 })
+      .limit(6)
+      .lean(),
   ]);
 
-  const customerMap = new Map(customers.map((c) => [String(c._id), c]));
-  const loanMap = new Map(loans.map((l) => [String(l._id), l]));
+  const activeLoanIds = activeLoans.map((l) => l._id);
+  const neededCustomerIds = [
+    ...new Set([
+      ...activeLoans.map((l) => String(l.customerId)),
+      ...recentPaymentDocs.map((p) => String(p.customerId)),
+    ]),
+  ];
+  const recentLoanIds = [
+    ...new Set(recentPaymentDocs.map((p) => String(p.loanId))),
+  ];
 
-  const activeLoans = loans.filter((l) => l.status === "active" || l.status === "overdue");
-  const activeCount = loans.filter((l) => l.status === "active").length;
-  const overdueCount = loans.filter((l) => l.status === "overdue").length;
-  const closedCount = loans.filter((l) => l.status === "closed" || l.status === "settled").length;
+  const [activeLoanPayments, neededCustomers, recentLoanDocs] = await Promise.all([
+    activeLoanIds.length > 0
+      ? Payment.find({ loanId: { $in: activeLoanIds } })
+          .select(
+            "loanId entryKind paymentType amountPaise principalAllocatedPaise interestAllocatedPaise feeAllocatedPaise creditAppliedPaise paymentDate"
+          )
+          .sort({ paymentDate: 1, createdAt: 1 })
+          .lean()
+      : Promise.resolve([]),
+    neededCustomerIds.length > 0
+      ? Customer.find({ _id: { $in: neededCustomerIds } })
+          .select("name")
+          .lean()
+      : Promise.resolve([]),
+    recentLoanIds.length > 0
+      ? Loan.find({ _id: { $in: recentLoanIds } }).select("loanNumber").lean()
+      : Promise.resolve([]),
+  ]);
 
-  const totalOutstandingPrincipalPaise = activeLoans.reduce(
-    (sum, l) => sum + l.outstandingPrincipalPaise,
-    0
-  );
+  const customerMap = new Map(neededCustomers.map((c) => [String(c._id), c]));
+  const loanMap = new Map(recentLoanDocs.map((l) => [String(l._id), l]));
 
-  // Period filter for Interest Collected KPI
-  const currentMonthPrefix = todayKey.slice(0, 7); // YYYY-MM
-  const currentYearPrefix = todayKey.slice(0, 4); // YYYY
+  const statusMap = new Map(loanStatusStats.map((s) => [s._id, s]));
+  const activeCount = statusMap.get("active")?.count ?? 0;
+  const overdueCount = statusMap.get("overdue")?.count ?? 0;
+  const closedCount =
+    (statusMap.get("closed")?.count ?? 0) +
+    (statusMap.get("settled")?.count ?? 0);
 
-  const interestCollectedPeriodPaise = payments.reduce((sum, p) => {
-    const pKey = toBusinessDateKey(p.paymentDate, timeZone);
-    if (periodFilter === "this_month" && !pKey.startsWith(currentMonthPrefix)) return sum;
-    if (periodFilter === "this_year" && !pKey.startsWith(currentYearPrefix)) return sum;
-    return sum + p.interestAllocatedPaise;
-  }, 0);
+  const totalOutstandingPrincipalPaise =
+    (statusMap.get("active")?.outstandingPrincipalPaise ?? 0) +
+    (statusMap.get("overdue")?.outstandingPrincipalPaise ?? 0);
 
-  // Compute pending due & upcoming reminders from active/overdue loans
-  const paymentsByLoan = new Map<string, typeof payments>();
-  for (const p of payments) {
+  const interestCollectedPeriodPaise = interestAgg[0]?.total ?? 0;
+
+  // Group payments only for active/overdue loans
+  const paymentsByLoan = new Map<string, typeof activeLoanPayments>();
+  for (const p of activeLoanPayments) {
     const k = String(p.loanId);
     const arr = paymentsByLoan.get(k) ?? [];
     arr.push(p);
@@ -114,14 +207,18 @@ export async function getDashboardData(periodFilter: "this_month" | "this_year" 
     });
 
     const dueOrOverdue = schedule.filter(
-      (s) => s.unpaidInterestPaise > 0 && (s.status === "due" || s.status === "overdue")
+      (s) =>
+        (s.unpaidInterestPaise > 0 || s.unpaidPrincipalPaise > 0) &&
+        (s.status === "due" || s.status === "overdue")
     );
     for (const item of dueOrOverdue) {
-      pendingDuePaise += item.unpaidInterestPaise;
+      pendingDuePaise += item.unpaidInterestPaise + item.unpaidPrincipalPaise;
       pendingDueCustomerIds.add(String(l.customerId));
     }
 
-    const nextUnpaid = schedule.find((s) => s.unpaidInterestPaise > 0);
+    const nextUnpaid = schedule.find(
+      (s) => s.unpaidInterestPaise > 0 || s.unpaidPrincipalPaise > 0
+    );
     if (nextUnpaid) {
       const dueUTC = parseBusinessDateUTC(nextUnpaid.dueDate, timeZone);
       const daysLeft = diffDaysUTC(todayUTC, dueUTC);
@@ -132,7 +229,7 @@ export async function getDashboardData(periodFilter: "this_month" | "this_year" 
         customerId: String(l.customerId),
         customerName: cust?.name || "Customer",
         dueDate: nextUnpaid.dueDate,
-        amountPaise: nextUnpaid.unpaidInterestPaise,
+        amountPaise: nextUnpaid.unpaidInterestPaise + nextUnpaid.unpaidPrincipalPaise,
         daysLeft,
         isOverdue: daysLeft < 0,
       });
@@ -141,7 +238,7 @@ export async function getDashboardData(periodFilter: "this_month" | "this_year" 
 
   upcomingReminders.sort((a, b) => a.daysLeft - b.daysLeft);
 
-  // Build 6-month Collection Overview chart data
+  const monthlyMap = new Map(monthlyAgg.map((m) => [m._id, m]));
   const monthlySeries: Array<{
     monthKey: string;
     label: string;
@@ -150,10 +247,7 @@ export async function getDashboardData(periodFilter: "this_month" | "this_year" 
   }> = [];
 
   for (let offset = -5; offset <= 0; offset++) {
-    const mDate = addMonthsUTC(
-      new Date(Date.UTC(todayUTC.getUTCFullYear(), todayUTC.getUTCMonth(), 1)),
-      offset
-    );
+    const mDate = addMonthsUTC(monthStartUTC, offset);
     const y = mDate.getUTCFullYear();
     const m = String(mDate.getUTCMonth() + 1).padStart(2, "0");
     const prefix = `${y}-${m}`;
@@ -161,45 +255,33 @@ export async function getDashboardData(periodFilter: "this_month" | "this_year" 
       month: "short",
       timeZone: "UTC",
     }).format(mDate);
-
-    let principalPaise = 0;
-    let interestPaise = 0;
-    for (const p of payments) {
-      const pKey = toBusinessDateKey(p.paymentDate, timeZone);
-      if (pKey.startsWith(prefix)) {
-        principalPaise += p.principalAllocatedPaise;
-        interestPaise += p.interestAllocatedPaise;
-      }
-    }
+    const aggRow = monthlyMap.get(prefix);
 
     monthlySeries.push({
       monthKey: prefix,
       label,
-      principalRupees: Math.round(principalPaise / 100),
-      interestRupees: Math.round(interestPaise / 100),
+      principalRupees: Math.round((aggRow?.principalPaise ?? 0) / 100),
+      interestRupees: Math.round((aggRow?.interestPaise ?? 0) / 100),
     });
   }
 
-  const recentPayments = [...payments]
-    .reverse()
-    .slice(0, 6)
-    .map((p) => ({
-      id: String(p._id),
-      receiptNumber: p.receiptNumber,
-      loanNumber: loanMap.get(String(p.loanId))?.loanNumber || "—",
-      customerName: customerMap.get(String(p.customerId))?.name || "Unknown",
-      paymentType: p.paymentType,
-      entryKind: p.entryKind,
-      amountPaise: p.amountPaise,
-      paymentDate: toBusinessDateKey(p.paymentDate, timeZone),
-      method: p.method,
-    }));
+  const recentPayments = recentPaymentDocs.map((p) => ({
+    id: String(p._id),
+    receiptNumber: p.receiptNumber,
+    loanNumber: loanMap.get(String(p.loanId))?.loanNumber || "—",
+    customerName: customerMap.get(String(p.customerId))?.name || "Unknown",
+    paymentType: p.paymentType,
+    entryKind: p.entryKind,
+    amountPaise: p.amountPaise,
+    paymentDate: toBusinessDateKey(p.paymentDate, timeZone),
+    method: p.method,
+  }));
 
   return {
     businessName: settings.businessName,
     timezone: timeZone,
     kpis: {
-      totalCustomers: customers.length,
+      totalCustomers,
       activeLoansCount: activeLoans.length,
       totalOutstandingPrincipalPaise,
       interestCollectedPeriodPaise,
@@ -229,26 +311,63 @@ export async function getReportData(params: {
   const settings = await getBusinessSettings();
   const timeZone = settings.timezone || "Asia/Kolkata";
   const fromUTC = parseBusinessDateUTC(params.fromDate, timeZone);
-  const toUTC = parseBusinessDateUTC(params.toDate, timeZone);
+  const toUTC = new Date(parseBusinessDateUTC(params.toDate, timeZone).getTime() + 86_399_999);
 
-  const [customers, loans, allPayments] = await Promise.all([
-    Customer.find({}).sort({ name: 1 }).lean(),
-    Loan.find({}).sort({ startDate: -1 }).lean(),
-    Payment.find({}).sort({ paymentDate: 1, createdAt: 1 }).lean(),
+  const paymentFilter: Record<string, unknown> = {
+    paymentDate: { $gte: fromUTC, $lte: toUTC },
+  };
+  if (params.customerId) {
+    paymentFilter.customerId = params.customerId;
+  }
+
+  const activeLoanFilter: Record<string, unknown> = {
+    status: { $in: ["active", "overdue"] },
+  };
+  if (params.customerId) {
+    activeLoanFilter.customerId = params.customerId;
+  }
+
+  const [customers, activeLoans, filteredPayments] = await Promise.all([
+    Customer.find({}).select("name phone customerCode").sort({ name: 1 }).lean(),
+    Loan.find(activeLoanFilter)
+      .select(
+        "loanNumber customerId principalPaise ratePercent ratePeriod collectionFrequency interestMethod dayCountConvention roundingMode gracePeriodDays allocationOrder earlySettlementRule startDate tenurePeriods settledAt nextDueDate status"
+      )
+      .sort({ startDate: -1 })
+      .lean(),
+    Payment.find(paymentFilter)
+      .select(
+        "receiptNumber loanId customerId entryKind paymentType amountPaise principalAllocatedPaise interestAllocatedPaise feeAllocatedPaise paymentDate method reference notes"
+      )
+      .sort({ paymentDate: 1, createdAt: 1 })
+      .lean(),
   ]);
 
   const customerMap = new Map(customers.map((c) => [String(c._id), c]));
-  const loanMap = new Map(loans.map((l) => [String(l._id), l]));
 
-  const filteredPayments = allPayments.filter((p) => {
-    const pKey = toBusinessDateKey(p.paymentDate, timeZone);
-    const pUTC = parseBusinessDateUTC(pKey, timeZone);
-    const inRange =
-      diffDaysUTC(fromUTC, pUTC) >= 0 && diffDaysUTC(pUTC, toUTC) >= 0;
-    if (!inRange) return false;
-    if (params.customerId && String(p.customerId) !== params.customerId) return false;
-    return true;
-  });
+  const activeLoanIds = activeLoans.map((l) => l._id);
+  const ledgerLoanIds = [
+    ...new Set([
+      ...activeLoans.map((l) => String(l._id)),
+      ...filteredPayments.map((p) => String(p.loanId)),
+    ]),
+  ];
+
+  const [loanNumberDocs, activeLoanPayments] = await Promise.all([
+    ledgerLoanIds.length > 0
+      ? Loan.find({ _id: { $in: ledgerLoanIds } }).select("loanNumber").lean()
+      : Promise.resolve([]),
+    activeLoanIds.length > 0
+      ? Payment.find({ loanId: { $in: activeLoanIds } })
+          .select(
+            "loanId entryKind paymentType amountPaise principalAllocatedPaise interestAllocatedPaise feeAllocatedPaise creditAppliedPaise paymentDate"
+          )
+          .sort({ paymentDate: 1, createdAt: 1 })
+          .lean()
+      : Promise.resolve([]),
+  ]);
+
+  const loanMap = new Map(loanNumberDocs.map((l) => [String(l._id), l]));
 
   const totals = filteredPayments.reduce(
     (acc, p) => {
@@ -266,7 +385,6 @@ export async function getReportData(params: {
     }
   );
 
-  // Daily breakdown for collection / interest income charts
   const dailyMap = new Map<
     string,
     { date: string; principalRupees: number; interestRupees: number; totalRupees: number }
@@ -285,9 +403,8 @@ export async function getReportData(params: {
     dailyMap.set(key, prev);
   }
 
-  // Outstanding principal & unpaid interest across active/overdue loans
-  const paymentsByLoan = new Map<string, typeof allPayments>();
-  for (const p of allPayments) {
+  const paymentsByLoan = new Map<string, typeof activeLoanPayments>();
+  for (const p of activeLoanPayments) {
     const k = String(p.loanId);
     const arr = paymentsByLoan.get(k) ?? [];
     arr.push(p);
@@ -296,59 +413,56 @@ export async function getReportData(params: {
 
   const todayKey = toBusinessDateKey(new Date(), timeZone);
 
-  const outstandingRows = loans
-    .filter((l) => l.status === "active" || l.status === "overdue")
-    .filter((l) => (!params.customerId ? true : String(l.customerId) === params.customerId))
-    .map((l) => {
-      const cust = customerMap.get(String(l.customerId));
-      const entries = (paymentsByLoan.get(String(l._id)) ?? []).map((p) => ({
-        _id: String(p._id),
-        entryKind: p.entryKind,
-        paymentType: p.paymentType,
-        amountPaise: p.amountPaise,
-        principalAllocatedPaise: p.principalAllocatedPaise,
-        interestAllocatedPaise: p.interestAllocatedPaise,
-        feeAllocatedPaise: p.feeAllocatedPaise,
-        creditAppliedPaise: p.creditAppliedPaise,
-        paymentDate: p.paymentDate,
-      }));
-      const ledger = summarizeLedger(entries);
-      const accrued = calculateAccruedInterestUpToDate({
-        loan: {
-          principalPaise: l.principalPaise,
-          ratePercent: l.ratePercent,
-          ratePeriod: l.ratePeriod,
-          collectionFrequency: l.collectionFrequency,
-          interestMethod: l.interestMethod,
-          dayCountConvention: l.dayCountConvention,
-          roundingMode: l.roundingMode,
-          gracePeriodDays: l.gracePeriodDays,
-          allocationOrder: l.allocationOrder,
-          earlySettlementRule: l.earlySettlementRule,
-          startDate: l.startDate,
-          tenurePeriods: l.tenurePeriods,
-          settledAt: l.settledAt,
-        },
-        entries,
-        asOfDate: todayKey,
-        timeZone,
-      });
-      const unpaidInterestPaise = Math.max(0, accrued - ledger.totalInterestPaidPaise);
-      return {
-        loanId: String(l._id),
-        loanNumber: l.loanNumber,
-        customerName: cust?.name || "Unknown",
-        customerPhone: cust?.phone || "",
-        principalIssuedPaise: l.principalPaise,
-        principalPaidPaise: ledger.totalPrincipalPaidPaise,
-        outstandingPrincipalPaise: Math.max(0, l.principalPaise - ledger.totalPrincipalPaidPaise),
-        interestPaidPaise: ledger.totalInterestPaidPaise,
-        unpaidInterestPaise,
-        rateLabel: `${l.ratePercent}% ${l.ratePeriod === "per_month" ? "/ mo" : "/ yr"}`,
-        nextDueDate: toBusinessDateKey(l.nextDueDate, timeZone),
-        status: l.status,
-      };
+  const outstandingRows = activeLoans.map((l) => {
+    const cust = customerMap.get(String(l.customerId));
+    const entries = (paymentsByLoan.get(String(l._id)) ?? []).map((p) => ({
+      _id: String(p._id),
+      entryKind: p.entryKind,
+      paymentType: p.paymentType,
+      amountPaise: p.amountPaise,
+      principalAllocatedPaise: p.principalAllocatedPaise,
+      interestAllocatedPaise: p.interestAllocatedPaise,
+      feeAllocatedPaise: p.feeAllocatedPaise,
+      creditAppliedPaise: p.creditAppliedPaise,
+      paymentDate: p.paymentDate,
+    }));
+    const ledger = summarizeLedger(entries);
+    const accrued = calculateAccruedInterestUpToDate({
+      loan: {
+        principalPaise: l.principalPaise,
+        ratePercent: l.ratePercent,
+        ratePeriod: l.ratePeriod,
+        collectionFrequency: l.collectionFrequency,
+        interestMethod: l.interestMethod,
+        dayCountConvention: l.dayCountConvention,
+        roundingMode: l.roundingMode,
+        gracePeriodDays: l.gracePeriodDays,
+        allocationOrder: l.allocationOrder,
+        earlySettlementRule: l.earlySettlementRule,
+        startDate: l.startDate,
+        tenurePeriods: l.tenurePeriods,
+        settledAt: l.settledAt,
+      },
+      entries,
+      asOfDate: todayKey,
+      timeZone,
     });
+    const unpaidInterestPaise = Math.max(0, accrued - ledger.totalInterestPaidPaise);
+    return {
+      loanId: String(l._id),
+      loanNumber: l.loanNumber,
+      customerName: cust?.name || "Unknown",
+      customerPhone: cust?.phone || "",
+      principalIssuedPaise: l.principalPaise,
+      principalPaidPaise: ledger.totalPrincipalPaidPaise,
+      outstandingPrincipalPaise: Math.max(0, l.principalPaise - ledger.totalPrincipalPaidPaise),
+      interestPaidPaise: ledger.totalInterestPaidPaise,
+      unpaidInterestPaise,
+      rateLabel: `${l.ratePercent}% ${l.ratePeriod === "per_month" ? "/ mo" : "/ yr"}`,
+      nextDueDate: toBusinessDateKey(l.nextDueDate, timeZone),
+      status: l.status,
+    };
+  });
 
   return {
     business: {

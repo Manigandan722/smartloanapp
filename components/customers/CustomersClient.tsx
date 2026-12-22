@@ -7,7 +7,12 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Search, Plus, Eye, Pencil, Phone, MapPin } from "lucide-react";
 import { customerSchema, type CustomerInput } from "@/schemas/customer";
-import { createCustomer, updateCustomer } from "@/actions/customers";
+import {
+  useCreateCustomerMutation,
+  useCustomersQuery,
+  useUpdateCustomerMutation,
+} from "@/hooks/useLoanManagerQueries";
+import { useDebounce } from "@/hooks/useDebounce";
 import { formatINR } from "@/lib/calculations/money";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -43,9 +48,18 @@ export function CustomersClient({
 }) {
   const router = useRouter();
   const [search, setSearch] = React.useState(initialSearch);
+  const debouncedSearch = useDebounce(search, 250);
   const [modalOpen, setModalOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<CustomerRow | null>(null);
   const [serverError, setServerError] = React.useState("");
+
+  const { data: customers = initialCustomers } = useCustomersQuery(
+    debouncedSearch,
+    initialCustomers,
+    debouncedSearch === initialSearch
+  );
+  const createMutation = useCreateCustomerMutation();
+  const updateMutation = useUpdateCustomerMutation();
 
   const {
     register,
@@ -66,7 +80,7 @@ export function CustomersClient({
     },
   });
 
-  const openCreate = () => {
+  const openCreate = React.useCallback(() => {
     setEditing(null);
     setServerError("");
     reset({
@@ -80,47 +94,53 @@ export function CustomersClient({
       status: "active",
     });
     setModalOpen(true);
-  };
+  }, [reset]);
 
-  const openEdit = (c: CustomerRow) => {
-    setEditing(c);
-    setServerError("");
-    reset({
-      name: c.name,
-      phone: c.phone,
-      alternatePhone: c.alternatePhone,
-      address: c.address,
-      occupation: c.occupation,
-      referenceName: c.referenceName,
-      notes: c.notes,
-      status: c.status,
-    });
-    setModalOpen(true);
-  };
+  const openEdit = React.useCallback(
+    (c: CustomerRow) => {
+      setEditing(c);
+      setServerError("");
+      reset({
+        name: c.name,
+        phone: c.phone,
+        alternatePhone: c.alternatePhone,
+        address: c.address,
+        occupation: c.occupation,
+        referenceName: c.referenceName,
+        notes: c.notes,
+        status: c.status,
+      });
+      setModalOpen(true);
+    },
+    [reset]
+  );
 
-  const onSubmit = async (values: CustomerInput) => {
-    setServerError("");
-    const res = editing
-      ? await updateCustomer(editing.id, values)
-      : await createCustomer(values);
-    if (!res.ok) {
-      setServerError(res.error);
-      return;
-    }
-    setModalOpen(false);
-    router.refresh();
-  };
+  const onSubmit = React.useCallback(
+    async (values: CustomerInput) => {
+      setServerError("");
+      const res = editing
+        ? await updateMutation.mutateAsync({ id: editing.id, input: values })
+        : await createMutation.mutateAsync(values);
+      if (!res.ok) {
+        setServerError(res.error);
+        return;
+      }
+      setModalOpen(false);
+      router.refresh();
+    },
+    [createMutation, editing, router, updateMutation]
+  );
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return initialCustomers;
-    return initialCustomers.filter(
+    if (!q) return customers;
+    return customers.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
         c.customerCode.toLowerCase().includes(q)
     );
-  }, [initialCustomers, search]);
+  }, [customers, search]);
 
   return (
     <div className="space-y-5">

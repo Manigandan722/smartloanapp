@@ -47,6 +47,7 @@ const ReminderSchema = new Schema<IReminder>(
 );
 
 ReminderSchema.index({ loanId: 1, dueDate: 1, leadDays: 1 }, { unique: true });
+ReminderSchema.index({ status: 1, dueDate: 1 });
 
 export const Reminder: Model<IReminder> =
   mongoose.models.Reminder || mongoose.model<IReminder>("Reminder", ReminderSchema);

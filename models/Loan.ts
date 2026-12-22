@@ -33,6 +33,7 @@ export interface ILoan extends Document {
   conventionConfirmedAt: Date;
   startDate: Date;
   tenurePeriods?: number;
+  emiAmountPaise?: number;
   maturityDate?: Date;
   nextDueDate: Date;
   status: LoanStatus;
@@ -66,13 +67,13 @@ const LoanSchema = new Schema<ILoan>(
     collectionFrequency: { type: String, enum: ["monthly", "yearly"], required: true },
     interestMethod: {
       type: String,
-      enum: ["simple_original", "simple_reducing"],
+      enum: ["simple_original", "simple_reducing", "emi_reducing", "emi_flat"],
       required: true,
       default: "simple_reducing",
     },
     collectionType: {
       type: String,
-      enum: ["interest_only", "interest_and_principal"],
+      enum: ["interest_only", "interest_and_principal", "emi"],
       required: true,
       default: "interest_only",
     },
@@ -113,6 +114,7 @@ const LoanSchema = new Schema<ILoan>(
     conventionConfirmedAt: { type: Date, required: true },
     startDate: { type: Date, required: true, index: true },
     tenurePeriods: { type: Number, min: 1, max: 360 },
+    emiAmountPaise: { type: Number, min: 0 },
     maturityDate: { type: Date },
     nextDueDate: { type: Date, required: true, index: true },
     status: {
@@ -138,6 +140,8 @@ const LoanSchema = new Schema<ILoan>(
 );
 
 LoanSchema.index({ customerId: 1, status: 1 });
+LoanSchema.index({ status: 1, nextDueDate: 1 });
+LoanSchema.index({ status: 1, createdAt: -1 });
 
 export const Loan: Model<ILoan> =
   mongoose.models.Loan || mongoose.model<ILoan>("Loan", LoanSchema);

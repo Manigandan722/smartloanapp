@@ -11,9 +11,10 @@ import {
   XCircle,
 } from "lucide-react";
 import {
-  runReminderSyncAction,
-  updateReminderStatusAction,
-} from "@/actions/reminders";
+  useRemindersQuery,
+  useSyncRemindersMutation,
+  useUpdateReminderMutation,
+} from "@/hooks/useLoanManagerQueries";
 import { formatINR } from "@/lib/calculations/money";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -46,59 +47,64 @@ export function RemindersClient({
   const [tab, setTab] = React.useState<"upcoming" | "due_today" | "overdue" | "all">(
     "upcoming"
   );
-  const [syncing, setSyncing] = React.useState(false);
   const [syncMessage, setSyncMessage] = React.useState("");
+
+  const { data: reminders = initialReminders } = useRemindersQuery(initialReminders);
+  const syncMutation = useSyncRemindersMutation();
+  const updateMutation = useUpdateReminderMutation();
+  const syncing = syncMutation.isPending;
 
   const counts = React.useMemo(() => {
     let upcoming = 0;
     let dueToday = 0;
     let overdue = 0;
-    for (const r of initialReminders) {
+    for (const r of reminders) {
       if (r.status === "paid" || r.status === "dismissed") continue;
       if (r.daysLeft < 0 || r.status === "overdue") overdue += 1;
       else if (r.daysLeft === 0 || r.status === "due") dueToday += 1;
       else upcoming += 1;
     }
-    return { upcoming, dueToday, overdue, all: initialReminders.length };
-  }, [initialReminders]);
+    return { upcoming, dueToday, overdue, all: reminders.length };
+  }, [reminders]);
 
   const filtered = React.useMemo(() => {
-    return initialReminders.filter((r) => {
+    return reminders.filter((r) => {
       if (tab === "all") return true;
       if (r.status === "paid" || r.status === "dismissed") return false;
       if (tab === "overdue") return r.daysLeft < 0 || r.status === "overdue";
       if (tab === "due_today") return r.daysLeft === 0 || r.status === "due";
       return r.daysLeft > 0;
     });
-  }, [initialReminders, tab]);
+  }, [reminders, tab]);
 
-  const handleSync = async () => {
-    setSyncing(true);
+  const handleSync = React.useCallback(async () => {
     setSyncMessage("");
-    const res = await runReminderSyncAction();
-    setSyncing(false);
+    const res = await syncMutation.mutateAsync();
     if (res.ok) {
       setSyncMessage(
         `Scanned ${res.processedLoans} loans: ${res.overdueCount} overdue, ${res.dueTodayCount} due today, ${res.upsertedReminders} new reminders created.`
       );
       router.refresh();
     }
-  };
+  }, [router, syncMutation]);
 
-  const handleMarkStatus = async (
-    id: string,
-    status: "sent" | "acknowledged" | "dismissed",
-    channel?: "whatsapp" | "in_app"
-  ) => {
-    await updateReminderStatusAction({ reminderId: id, status, channel });
-    router.refresh();
-  };
+  const handleMarkStatus = React.useCallback(
+    async (
+      id: string,
+      status: "sent" | "acknowledged" | "dismissed",
+      channel?: "whatsapp" | "in_app"
+    ) => {
+      await updateMutation.mutateAsync({ reminderId: id, status, channel });
+      router.refresh();
+    },
+    [router, updateMutation]
+  );
 
-  const buildWhatsAppUrl = (phone: string, message: string) => {
+  const buildWhatsAppUrl = React.useCallback((phone: string, message: string) => {
     const digits = phone.replace(/[^0-9]/g, "");
     const withCountry = digits.length === 10 ? `91${digits}` : digits;
     return `https://wa.me/${withCountry}?text=${encodeURIComponent(message)}`;
-  };
+  }, []);
 
   return (
     <div className="space-y-5">

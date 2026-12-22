@@ -15,8 +15,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, Td, Th } from "@/components/ui/table";
 import { formatINR } from "@/lib/calculations/money";
-import { downloadCustomerStatementPDF } from "@/lib/exports/pdf";
-import { downloadExcelReport } from "@/lib/exports/excel";
 
 interface ProfileData {
   business: {
@@ -79,7 +77,8 @@ interface ProfileData {
 }
 
 export function CustomerProfileClient({ data }: { data: ProfileData }) {
-  const handleDownloadPDF = () => {
+  const handleDownloadPDF = async () => {
+    const { downloadCustomerStatementPDF } = await import("@/lib/exports/pdf");
     downloadCustomerStatementPDF({
       businessName: data.business.businessName,
       businessAddress: data.business.businessAddress,
@@ -94,6 +93,7 @@ export function CustomerProfileClient({ data }: { data: ProfileData }) {
   };
 
   const handleDownloadExcel = async () => {
+    const { downloadExcelReport } = await import("@/lib/exports/excel");
     await downloadExcelReport({
       filename: `${data.customer.name.replace(/\s+/g, "_")}_Statement.xlsx`,
       sheetName: "Statement",

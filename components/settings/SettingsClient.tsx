@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Save, ShieldAlert, CheckCircle2, History } from "lucide-react";
-import { updateBusinessSettings } from "@/actions/settings";
+import { useUpdateSettingsMutation } from "@/hooks/useLoanManagerQueries";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +21,7 @@ interface SettingsPayload {
     receiptPrefix: string;
     defaultRatePeriod: "per_month" | "per_year";
     defaultCollectionFrequency: "monthly" | "yearly";
-    defaultInterestMethod: "simple_original" | "simple_reducing";
+    defaultInterestMethod: "simple_original" | "simple_reducing" | "emi_reducing" | "emi_flat";
     defaultDayCountConvention: "30_360" | "actual_365" | "actual_actual";
     defaultRoundingMode: "nearest_rupee" | "exact_paise";
     defaultGracePeriodDays: number;
@@ -56,34 +56,39 @@ export function SettingsClient({ data }: { data: SettingsPayload }) {
     text: string;
   } | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setStatusMsg(null);
+  const updateSettingsMutation = useUpdateSettingsMutation();
 
-    const parsedLeads = leadDaysText
-      .split(",")
-      .map((s) => Number.parseInt(s.trim(), 10))
-      .filter((n) => !Number.isNaN(n) && n >= 0);
+  const handleSubmit = React.useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setSaving(true);
+      setStatusMsg(null);
 
-    const res = await updateBusinessSettings({
-      ...form,
-      reminderLeadDays: parsedLeads.length > 0 ? parsedLeads : [7, 3, 1, 0],
-    });
-    setSaving(false);
-    if (!res.ok) {
-      setStatusMsg({ type: "err", text: res.error });
-      return;
-    }
-    setStatusMsg({ type: "ok", text: "Business settings and defaults saved." });
-    router.refresh();
-  };
+      const parsedLeads = leadDaysText
+        .split(",")
+        .map((s) => Number.parseInt(s.trim(), 10))
+        .filter((n) => !Number.isNaN(n) && n >= 0);
 
-  const requestBrowserPermission = async () => {
+      const res = await updateSettingsMutation.mutateAsync({
+        ...form,
+        reminderLeadDays: parsedLeads.length > 0 ? parsedLeads : [7, 3, 1, 0],
+      });
+      setSaving(false);
+      if (!res.ok) {
+        setStatusMsg({ type: "err", text: res.error });
+        return;
+      }
+      setStatusMsg({ type: "ok", text: "Business settings and defaults saved." });
+      router.refresh();
+    },
+    [form, leadDaysText, router, updateSettingsMutation]
+  );
+
+  const requestBrowserPermission = React.useCallback(async () => {
     if (typeof window === "undefined" || !("Notification" in window)) return;
     const perm = await Notification.requestPermission();
     setForm((prev) => ({ ...prev, enableBrowserNotifications: perm === "granted" }));
-  };
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -228,12 +233,16 @@ export function SettingsClient({ data }: { data: SettingsPayload }) {
                     ...form,
                     defaultInterestMethod: e.target.value as
                       | "simple_original"
-                      | "simple_reducing",
+                      | "simple_reducing"
+                      | "emi_reducing"
+                      | "emi_flat",
                   })
                 }
               >
                 <option value="simple_reducing">Simple (Reducing Principal)</option>
                 <option value="simple_original">Simple (Original Principal)</option>
+                <option value="emi_reducing">EMI (Reducing Balance)</option>
+                <option value="emi_flat">EMI (Flat Rate: Total / Months)</option>
               </Select>
             </div>
             <div>

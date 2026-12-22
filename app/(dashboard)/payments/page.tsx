@@ -29,6 +29,8 @@ export default async function PaymentsPage({
       customerName: l.customerName,
       outstandingPrincipalPaise: l.outstandingPrincipalPaise,
       scheduledPeriodInterestPaise: l.scheduledPeriodInterestPaise,
+      collectionType: l.collectionType,
+      emiAmountPaise: l.emiAmountPaise,
     }));
 
   return (

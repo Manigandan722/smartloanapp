@@ -4,8 +4,12 @@ export type CustomerStatus = "active" | "inactive";
 
 export type RatePeriod = "per_month" | "per_year";
 export type CollectionFrequency = "monthly" | "yearly";
-export type InterestMethod = "simple_original" | "simple_reducing";
-export type CollectionType = "interest_only" | "interest_and_principal";
+export type InterestMethod =
+  | "simple_original"
+  | "simple_reducing"
+  | "emi_reducing"
+  | "emi_flat";
+export type CollectionType = "interest_only" | "interest_and_principal" | "emi";
 export type DayCountConvention = "30_360" | "actual_365" | "actual_actual";
 export type RoundingMode = "nearest_rupee" | "exact_paise";
 export type LateFeeType = "none" | "flat_paise" | "percent_per_month";
@@ -21,6 +25,7 @@ export type PaymentType =
   | "interest"
   | "principal"
   | "partial"
+  | "emi"
   | "settlement"
   | "fee"
   | "credit"
@@ -50,8 +55,13 @@ export interface InterestSchedulePeriod {
   dueDate: string; // YYYY-MM-DD
   principalBasisPaise: number;
   scheduledInterestPaise: number;
+  scheduledPrincipalPaise: number;
+  totalInstallmentPaise: number;
   paidInterestPaise: number;
+  paidPrincipalPaise: number;
   unpaidInterestPaise: number;
+  unpaidPrincipalPaise: number;
+  closingBalancePaise: number;
   daysInPeriod: number;
   status: "paid" | "partial" | "due" | "overdue" | "upcoming";
 }

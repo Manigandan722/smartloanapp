@@ -27,26 +27,50 @@ export async function listCustomers(search?: string) {
     ];
   }
 
-  const customers = await Customer.find(filter).sort({ createdAt: -1 }).lean();
+  const customers = await Customer.find(filter)
+    .select("customerCode name phone alternatePhone address occupation referenceName notes status createdAt")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  if (customers.length === 0) return [];
+
   const customerIds = customers.map((c) => c._id);
 
-  const loans = await Loan.find({ customerId: { $in: customerIds } }).lean();
-  const loansByCustomer = new Map<string, typeof loans>();
-  for (const l of loans) {
-    const k = String(l.customerId);
-    const arr = loansByCustomer.get(k) ?? [];
-    arr.push(l);
-    loansByCustomer.set(k, arr);
-  }
+  const loanStats = await Loan.aggregate<{
+    _id: unknown;
+    totalLoansCount: number;
+    activeLoansCount: number;
+    activePrincipalPaise: number;
+    overdueCount: number;
+  }>([
+    { $match: { customerId: { $in: customerIds } } },
+    {
+      $group: {
+        _id: "$customerId",
+        totalLoansCount: { $sum: 1 },
+        activeLoansCount: {
+          $sum: { $cond: [{ $in: ["$status", ["active", "overdue"]] }, 1, 0] },
+        },
+        activePrincipalPaise: {
+          $sum: {
+            $cond: [
+              { $in: ["$status", ["active", "overdue"]] },
+              "$outstandingPrincipalPaise",
+              0,
+            ],
+          },
+        },
+        overdueCount: {
+          $sum: { $cond: [{ $eq: ["$status", "overdue"] }, 1, 0] },
+        },
+      },
+    },
+  ]);
+
+  const statsMap = new Map(loanStats.map((s) => [String(s._id), s]));
 
   return customers.map((c) => {
-    const custLoans = loansByCustomer.get(String(c._id)) ?? [];
-    const activeLoans = custLoans.filter((l) => l.status === "active" || l.status === "overdue");
-    const activePrincipalPaise = activeLoans.reduce(
-      (sum, l) => sum + l.outstandingPrincipalPaise,
-      0
-    );
-    const hasOverdue = custLoans.some((l) => l.status === "overdue");
+    const stat = statsMap.get(String(c._id));
     return {
       id: String(c._id),
       customerCode: c.customerCode,
@@ -58,10 +82,10 @@ export async function listCustomers(search?: string) {
       referenceName: c.referenceName || "",
       notes: c.notes || "",
       status: c.status,
-      totalLoansCount: custLoans.length,
-      activeLoansCount: activeLoans.length,
-      activePrincipalPaise,
-      hasOverdue,
+      totalLoansCount: stat?.totalLoansCount ?? 0,
+      activeLoansCount: stat?.activeLoansCount ?? 0,
+      activePrincipalPaise: stat?.activePrincipalPaise ?? 0,
+      hasOverdue: (stat?.overdueCount ?? 0) > 0,
       createdAt: c.createdAt.toISOString(),
     };
   });

@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Users,
   Landmark,
@@ -12,6 +11,7 @@ import {
   Plus,
   ReceiptIndianRupee,
 } from "lucide-react";
+import { useDashboardQuery } from "@/hooks/useLoanManagerQueries";
 import {
   ResponsiveContainer,
   BarChart,
@@ -78,18 +78,37 @@ export function DashboardClient({
   initialData: DashboardData;
   initialPeriod: "this_month" | "this_year" | "all_time";
 }) {
-  const router = useRouter();
-  const totalLoanCount = initialData.loanStatusDistribution.reduce(
-    (s, d) => s + d.value,
-    0
+  const [period, setPeriod] = React.useState<"this_month" | "this_year" | "all_time">(
+    initialPeriod
+  );
+  const { data = initialData, isFetching } = useDashboardQuery(
+    period,
+    initialData,
+    period === initialPeriod
   );
 
-  const periodLabel =
-    initialPeriod === "this_month"
-      ? "This Month"
-      : initialPeriod === "this_year"
-        ? "This Year"
-        : "All Time";
+  const handlePeriodChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const next = e.target.value as "this_month" | "this_year" | "all_time";
+      setPeriod(next);
+    },
+    []
+  );
+
+  const totalLoanCount = React.useMemo(
+    () => data.loanStatusDistribution.reduce((s, d) => s + d.value, 0),
+    [data.loanStatusDistribution]
+  );
+
+  const periodLabel = React.useMemo(
+    () =>
+      period === "this_month"
+        ? "This Month"
+        : period === "this_year"
+          ? "This Year"
+          : "All Time",
+    [period]
+  );
 
   return (
     <div className="space-y-6">
@@ -103,10 +122,13 @@ export function DashboardClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isFetching && (
+            <span className="text-xs text-emerald-700 font-medium">Updating...</span>
+          )}
           <div className="w-36">
             <Select
-              value={initialPeriod}
-              onChange={(e) => router.push(`/dashboard?period=${e.target.value}`)}
+              value={period}
+              onChange={handlePeriodChange}
               aria-label="Interest period filter"
             >
               <option value="this_month">This Month</option>
@@ -139,7 +161,7 @@ export function DashboardClient({
             <div>
               <p className="text-xs font-medium text-slate-500">Total Customers</p>
               <p className="text-2xl font-bold text-slate-900 mt-0.5">
-                {initialData.kpis.totalCustomers}
+                {data.kpis.totalCustomers}
               </p>
               <p className="text-[11px] text-slate-400">Registered profiles</p>
             </div>
@@ -154,10 +176,10 @@ export function DashboardClient({
             <div>
               <p className="text-xs font-medium text-slate-500">Active Principal</p>
               <p className="text-2xl font-bold text-slate-900 mt-0.5">
-                {formatINR(initialData.kpis.totalOutstandingPrincipalPaise)}
+                {formatINR(data.kpis.totalOutstandingPrincipalPaise)}
               </p>
               <p className="text-[11px] text-slate-400">
-                {initialData.kpis.activeLoansCount} active / overdue loans
+                {data.kpis.activeLoansCount} active / overdue loans
               </p>
             </div>
           </CardContent>
@@ -171,7 +193,7 @@ export function DashboardClient({
             <div>
               <p className="text-xs font-medium text-slate-500">Interest Collected</p>
               <p className="text-2xl font-bold text-slate-900 mt-0.5">
-                {formatINR(initialData.kpis.interestCollectedPeriodPaise)}
+                {formatINR(data.kpis.interestCollectedPeriodPaise)}
               </p>
               <p className="text-[11px] text-emerald-600 font-medium">({periodLabel})</p>
             </div>
@@ -186,10 +208,10 @@ export function DashboardClient({
             <div>
               <p className="text-xs font-medium text-slate-500">Pending Due</p>
               <p className="text-2xl font-bold text-slate-900 mt-0.5">
-                {formatINR(initialData.kpis.pendingDuePaise)}
+                {formatINR(data.kpis.pendingDuePaise)}
               </p>
               <p className="text-[11px] text-red-600 font-medium">
-                ({initialData.kpis.pendingDueCustomerCount} Customers)
+                ({data.kpis.pendingDueCustomerCount} Customers)
               </p>
             </div>
           </CardContent>
@@ -215,7 +237,7 @@ export function DashboardClient({
           </CardHeader>
           <CardContent className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={initialData.monthlySeries}>
+              <BarChart data={data.monthlySeries}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
                 <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#64748B" }} axisLine={false} tickLine={false} />
                 <YAxis
@@ -252,7 +274,7 @@ export function DashboardClient({
                   <Pie
                     data={
                       totalLoanCount > 0
-                        ? initialData.loanStatusDistribution
+                        ? data.loanStatusDistribution
                         : [{ name: "None", value: 1, color: "#E2E8F0" }]
                     }
                     dataKey="value"
@@ -261,7 +283,7 @@ export function DashboardClient({
                     paddingAngle={2}
                   >
                     {(totalLoanCount > 0
-                      ? initialData.loanStatusDistribution
+                      ? data.loanStatusDistribution
                       : [{ name: "None", value: 1, color: "#E2E8F0" }]
                     ).map((entry, idx) => (
                       <Cell key={idx} fill={entry.color} />
@@ -276,7 +298,7 @@ export function DashboardClient({
               </div>
             </div>
             <div className="w-full space-y-1.5 mt-2">
-              {initialData.loanStatusDistribution.map((s) => (
+              {data.loanStatusDistribution.map((s) => (
                 <div key={s.name} className="flex items-center justify-between text-xs">
                   <span className="flex items-center gap-2 text-slate-600">
                     <span
@@ -304,12 +326,12 @@ export function DashboardClient({
             </Link>
           </CardHeader>
           <CardContent className="space-y-3">
-            {initialData.upcomingReminders.length === 0 ? (
+            {data.upcomingReminders.length === 0 ? (
               <p className="text-sm text-slate-500 py-8 text-center">
                 No upcoming or overdue interest dues right now.
               </p>
             ) : (
-              initialData.upcomingReminders.map((rem) => (
+              data.upcomingReminders.map((rem) => (
                 <Link
                   key={`${rem.loanId}-${rem.dueDate}`}
                   href={`/loans/${rem.loanId}`}
@@ -354,13 +376,13 @@ export function DashboardClient({
           </Link>
         </CardHeader>
         <CardContent className="p-0">
-          {initialData.recentPayments.length === 0 ? (
+          {data.recentPayments.length === 0 ? (
             <p className="p-6 text-sm text-slate-500 text-center">
               No payments recorded yet. Record your first collection from the Payments module.
             </p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {initialData.recentPayments.map((p) => (
+              {data.recentPayments.map((p) => (
                 <div
                   key={p.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm"

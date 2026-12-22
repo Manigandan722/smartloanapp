@@ -8,17 +8,19 @@ import {
   Calculator,
   CheckCircle2,
   Download,
+  Pencil,
   RefreshCw,
   RotateCcw,
   ReceiptIndianRupee,
 } from "lucide-react";
+import { ModifyLoanModal } from "@/components/loans/ModifyLoanModal";
 import {
-  getSettlementQuoteAction,
-  reconcileLoanAction,
-} from "@/actions/loans";
-import { recordPayment, reversePayment } from "@/actions/payments";
+  useReconcileLoanMutation,
+  useRecordPaymentMutation,
+  useReversePaymentMutation,
+  useSettlementQuoteQuery,
+} from "@/hooks/useLoanManagerQueries";
 import { formatINR } from "@/lib/calculations/money";
-import { downloadPaymentReceiptPDF } from "@/lib/exports/pdf";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +51,8 @@ interface LoanDetailProps {
       outstandingPrincipalPaise: number;
       totalPrincipalPaidPaise: number;
       totalInterestPaidPaise: number;
+      scheduledTotalInterestPaise?: number;
+      totalCashPaidPaise?: number;
       totalFeesAssessedPaise: number;
       totalFeesPaidPaise: number;
       totalCreditsPaise: number;
@@ -61,8 +65,13 @@ interface LoanDetailProps {
       dayCountConvention: string;
       roundingMode: string;
       gracePeriodDays: number;
+      lateFeeEnabled: boolean;
+      lateFeeType: string;
+      lateFeeValue: number;
       allocationOrder: string;
       earlySettlementRule: string;
+      tenurePeriods?: number | null;
+      emiAmountPaise?: number | null;
       startDate: string;
       nextDueDate: string;
       settledAt: string | null;
@@ -81,6 +90,7 @@ interface LoanDetailProps {
       interestAllocatedPaise: number;
       feeAllocatedPaise: number;
       creditAppliedPaise: number;
+      excessCreditPaise?: number;
       paymentDate: string;
       method: string;
       reference: string;
@@ -95,9 +105,19 @@ interface LoanDetailProps {
 
 export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
   const router = useRouter();
-  const [quote, setQuote] = React.useState<SettlementQuote>(data.settlementQuote);
   const [quoteDate, setQuoteDate] = React.useState(data.settlementQuote.asOfDate);
-  const [quoteLoading, setQuoteLoading] = React.useState(false);
+
+  const { data: quote = data.settlementQuote, isFetching: quoteLoading } =
+    useSettlementQuoteQuery(
+      data.loan.id,
+      quoteDate,
+      data.settlementQuote,
+      quoteDate === data.settlementQuote.asOfDate
+    );
+
+  const reconcileMutation = useReconcileLoanMutation();
+  const recordPaymentMutation = useRecordPaymentMutation();
+  const reversePaymentMutation = useReversePaymentMutation();
 
   const [settleOpen, setSettleOpen] = React.useState(false);
   const [settleMethod, setSettleMethod] = React.useState<"cash" | "upi" | "bank_transfer" | "cheque" | "other">("bank_transfer");
@@ -106,8 +126,15 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
   const [settleBusy, setSettleBusy] = React.useState(false);
   const [settleError, setSettleError] = React.useState("");
 
+  const isEmiLoan =
+    data.loan.collectionType === "emi" ||
+    data.loan.interestMethod === "emi_reducing" ||
+    data.loan.interestMethod === "emi_flat";
+
   const [payOpen, setPayOpen] = React.useState(false);
-  const [payType, setPayType] = React.useState<"interest" | "principal" | "partial">("interest");
+  const [payType, setPayType] = React.useState<
+    "interest" | "principal" | "partial" | "emi"
+  >(isEmiLoan ? "emi" : "interest");
   const [payAmount, setPayAmount] = React.useState("");
   const [payDate, setPayDate] = React.useState(todayKey);
   const [payMethod, setPayMethod] = React.useState<"cash" | "upi" | "bank_transfer" | "cheque" | "other">("upi");
@@ -124,92 +151,113 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
   const [revReason, setRevReason] = React.useState("");
   const [revBusy, setRevBusy] = React.useState(false);
   const [revError, setRevError] = React.useState("");
+  const [modifyOpen, setModifyOpen] = React.useState(false);
 
-  const [reconciling, setReconciling] = React.useState(false);
+  const reconciling = reconcileMutation.isPending;
 
-  const refreshQuote = async (newDate: string) => {
+  const refreshQuote = React.useCallback((newDate: string) => {
     setQuoteDate(newDate);
-    setQuoteLoading(true);
-    const res = await getSettlementQuoteAction(data.loan.id, newDate);
-    setQuoteLoading(false);
-    if (res.ok) {
-      setQuote(res.quote);
-    }
-  };
+  }, []);
 
-  const handleReconcile = async () => {
-    setReconciling(true);
-    await reconcileLoanAction(data.loan.id);
-    setReconciling(false);
+  const handleReconcile = React.useCallback(async () => {
+    await reconcileMutation.mutateAsync(data.loan.id);
     router.refresh();
-  };
+  }, [data.loan.id, reconcileMutation, router]);
 
-  const handleRecordPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPayError("");
-    setPayBusy(true);
-    const res = await recordPayment({
-      loanId: data.loan.id,
-      paymentType: payType,
-      amountRupees: Number(payAmount),
-      paymentDate: payDate,
-      method: payMethod,
-      reference: payRef,
-      notes: payNotes,
-    });
-    setPayBusy(false);
-    if (!res.ok) {
-      setPayError(res.error);
-      return;
-    }
-    setPayOpen(false);
-    setPayAmount("");
-    setPayRef("");
-    setPayNotes("");
-    router.refresh();
-  };
+  const handleRecordPayment = React.useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setPayError("");
+      setPayBusy(true);
+      const res = await recordPaymentMutation.mutateAsync({
+        loanId: data.loan.id,
+        paymentType: payType,
+        amountRupees: Number(payAmount),
+        paymentDate: payDate,
+        method: payMethod,
+        reference: payRef,
+        notes: payNotes,
+      });
+      setPayBusy(false);
+      if (!res.ok) {
+        setPayError(res.error);
+        return;
+      }
+      setPayOpen(false);
+      setPayAmount("");
+      setPayRef("");
+      setPayNotes("");
+      router.refresh();
+    },
+    [
+      data.loan.id,
+      payAmount,
+      payDate,
+      payMethod,
+      payNotes,
+      payRef,
+      payType,
+      recordPaymentMutation,
+      router,
+    ]
+  );
 
-  const handleConfirmSettlement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSettleError("");
-    setSettleBusy(true);
-    const res = await recordPayment({
-      loanId: data.loan.id,
-      paymentType: "settlement",
-      amountRupees: quote.totalSettlementPaise / 100,
-      paymentDate: quoteDate,
-      method: settleMethod,
-      reference: settleRef,
-      notes: settleNotes || `Full settlement as of ${quoteDate}`,
-    });
-    setSettleBusy(false);
-    if (!res.ok) {
-      setSettleError(res.error);
-      return;
-    }
-    setSettleOpen(false);
-    router.refresh();
-  };
+  const handleConfirmSettlement = React.useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setSettleError("");
+      setSettleBusy(true);
+      const res = await recordPaymentMutation.mutateAsync({
+        loanId: data.loan.id,
+        paymentType: "settlement",
+        amountRupees: quote.totalSettlementPaise / 100,
+        paymentDate: quoteDate,
+        method: settleMethod,
+        reference: settleRef,
+        notes: settleNotes || `Full settlement as of ${quoteDate}`,
+      });
+      setSettleBusy(false);
+      if (!res.ok) {
+        setSettleError(res.error);
+        return;
+      }
+      setSettleOpen(false);
+      router.refresh();
+    },
+    [
+      data.loan.id,
+      quote.totalSettlementPaise,
+      quoteDate,
+      recordPaymentMutation,
+      router,
+      settleMethod,
+      settleNotes,
+      settleRef,
+    ]
+  );
 
-  const handleConfirmReversal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!revTarget) return;
-    setRevError("");
-    setRevBusy(true);
-    const res = await reversePayment({
-      paymentId: revTarget.id,
-      reason: revReason,
-      reversalDate: todayKey,
-    });
-    setRevBusy(false);
-    if (!res.ok) {
-      setRevError(res.error);
-      return;
-    }
-    setRevTarget(null);
-    setRevReason("");
-    router.refresh();
-  };
+  const handleConfirmReversal = React.useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!revTarget) return;
+      setRevError("");
+      setRevBusy(true);
+      const res = await reversePaymentMutation.mutateAsync({
+        paymentId: revTarget.id,
+        reason: revReason,
+        reversalDate: todayKey,
+      });
+      setRevBusy(false);
+      if (!res.ok) {
+        setRevError(res.error);
+        return;
+      }
+      setRevTarget(null);
+      setRevReason("");
+      router.refresh();
+    },
+    [revReason, revTarget, reversePaymentMutation, router, todayKey]
+  );
 
   const isClosed = data.loan.status === "settled" || data.loan.status === "closed";
 
@@ -254,6 +302,10 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => setModifyOpen(true)}>
+            <Pencil className="h-4 w-4" />
+            Modify Loan
+          </Button>
           <Button variant="outline" onClick={handleReconcile} disabled={reconciling}>
             <RefreshCw className={`h-4 w-4 ${reconciling ? "animate-spin" : ""}`} />
             Reconcile Ledger
@@ -266,10 +318,16 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
               </Button>
               <Button
                 onClick={() => {
-                  const firstUnpaid = data.schedule.find((s) => s.unpaidInterestPaise > 0);
+                  const firstUnpaid = data.schedule.find(
+                    (s) => s.unpaidInterestPaise > 0 || s.unpaidPrincipalPaise > 0
+                  );
                   if (firstUnpaid) {
-                    setPayAmount(String(firstUnpaid.unpaidInterestPaise / 100));
+                    const dueAmt = isEmiLoan
+                      ? firstUnpaid.unpaidInterestPaise + firstUnpaid.unpaidPrincipalPaise
+                      : firstUnpaid.unpaidInterestPaise;
+                    setPayAmount(String(dueAmt / 100));
                   }
+                  setPayType(isEmiLoan ? "emi" : "interest");
                   setPayOpen(true);
                 }}
               >
@@ -312,24 +370,67 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
               {formatINR(data.loan.accruedUnpaidInterestTodayPaise)}
             </p>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Total interest paid: {formatINR(data.loan.totalInterestPaidPaise)}
+              Interest paid: {formatINR(data.loan.totalInterestPaidPaise)}
+              {data.loan.scheduledTotalInterestPaise
+                ? ` / ${formatINR(data.loan.scheduledTotalInterestPaise)}`
+                : ""}
             </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent>
-            <p className="text-xs text-slate-500">Next Due Date</p>
-            <p className="text-xl font-bold text-slate-900 mt-1">
-              {isClosed ? "Settled" : data.loan.nextDueDate}
+            <p className="text-xs text-slate-500">
+              {data.loan.totalCreditsPaise > 0
+                ? isClosed
+                  ? "Extra / Refundable Credit"
+                  : "Extra / Advance Credit"
+                : isEmiLoan
+                  ? "Monthly EMI / Next Due"
+                  : "Next Due Date"}
+            </p>
+            <p
+              className={`text-xl font-bold mt-1 ${
+                data.loan.totalCreditsPaise > 0 ? "text-blue-700" : "text-slate-900"
+              }`}
+            >
+              {data.loan.totalCreditsPaise > 0
+                ? formatINR(data.loan.totalCreditsPaise)
+                : isClosed
+                  ? "Settled"
+                  : data.loan.nextDueDate}
             </p>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              {data.loan.ratePercent}%{" "}
-              {data.loan.ratePeriod === "per_month" ? "per month" : "per year"} (
-              {data.loan.collectionFrequency})
+              {data.loan.totalCreditsPaise > 0
+                ? isClosed
+                  ? "Overpaid beyond principal + interest"
+                  : `Deducted in settlement · Next due: ${data.loan.nextDueDate}`
+                : isEmiLoan && data.loan.emiAmountPaise
+                  ? `EMI ${formatINR(data.loan.emiAmountPaise)} × ${data.loan.tenurePeriods || data.schedule.length} mo`
+                  : `${data.loan.ratePercent}% ${
+                      data.loan.ratePeriod === "per_month" ? "per month" : "per year"
+                    } (${data.loan.collectionFrequency})`}
             </p>
           </CardContent>
         </Card>
       </div>
+
+      {data.loan.totalCreditsPaise > 0 && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950">
+          <span>
+            <strong>Extra Paid Balance: {formatINR(data.loan.totalCreditsPaise)}</strong>{" "}
+            {isClosed
+              ? `(Total Paid ${formatINR(data.loan.totalCashPaidPaise ?? 0)} vs ${formatINR(
+                  data.loan.principalPaise + (data.loan.scheduledTotalInterestPaise ?? data.loan.totalInterestPaidPaise)
+                )} total due — refundable to customer).`
+              : "is held as Advance Credit and automatically reduces your Settlement Quote."}
+          </span>
+          {!isClosed && (
+            <Button variant="secondary" size="sm" onClick={() => setSettleOpen(true)}>
+              Settle with Credit ({formatINR(quote.totalSettlementPaise)})
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Terms + Settlement Quote Card */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -354,9 +455,13 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
             <div>
               <span className="text-slate-400 block">Interest Method</span>
               <span className="font-semibold text-slate-800">
-                {data.loan.interestMethod === "simple_reducing"
-                  ? "Simple on Reducing Principal"
-                  : "Simple on Original Principal"}
+                {data.loan.interestMethod === "emi_flat"
+                  ? `EMI — Flat Rate (${data.loan.tenurePeriods || data.schedule.length} Months)`
+                  : data.loan.interestMethod === "emi_reducing"
+                    ? `EMI — Reducing Balance (${data.loan.tenurePeriods || data.schedule.length} Months)`
+                    : data.loan.interestMethod === "simple_reducing"
+                      ? "Simple on Reducing Principal"
+                      : "Simple on Original Principal"}
               </span>
             </div>
             <div>
@@ -435,10 +540,14 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
         </Card>
       </div>
 
-      {/* Interest Schedule */}
+      {/* Interest / EMI Schedule */}
       <Card>
         <CardHeader>
-          <CardTitle>Interest Collection Schedule</CardTitle>
+          <CardTitle>
+            {isEmiLoan
+              ? `EMI Amortization Schedule (${data.schedule.length} Months)`
+              : "Interest Collection Schedule"}
+          </CardTitle>
         </CardHeader>
         <Table>
           <thead>
@@ -447,43 +556,65 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
               <Th>Period</Th>
               <Th>Due Date</Th>
               <Th>Principal Basis</Th>
-              <Th>Scheduled Interest</Th>
+              {isEmiLoan && <Th>Principal Part</Th>}
+              <Th>Interest Part</Th>
+              {isEmiLoan && <Th>Total EMI</Th>}
               <Th>Paid</Th>
               <Th>Unpaid</Th>
+              {isEmiLoan && <Th>Balance</Th>}
               <Th>Status</Th>
             </tr>
           </thead>
           <tbody>
-            {data.schedule.map((row) => (
-              <tr key={row.periodNumber} className="hover:bg-slate-50/70">
-                <Td className="font-mono text-xs">{row.periodNumber}</Td>
-                <Td className="text-xs text-slate-500">
-                  {row.periodStart} → {row.dueDate} ({row.daysInPeriod}d)
-                </Td>
-                <Td className="text-xs font-medium">{row.dueDate}</Td>
-                <Td className="tabular-nums text-xs">{formatINR(row.principalBasisPaise)}</Td>
-                <Td className="tabular-nums font-medium">{formatINR(row.scheduledInterestPaise)}</Td>
-                <Td className="tabular-nums text-emerald-700">{formatINR(row.paidInterestPaise)}</Td>
-                <Td className="tabular-nums font-semibold text-slate-900">
-                  {formatINR(row.unpaidInterestPaise)}
-                </Td>
-                <Td>
-                  <Badge
-                    variant={
-                      row.status === "paid"
-                        ? "success"
-                        : row.status === "overdue"
-                          ? "danger"
-                          : row.status === "due" || row.status === "partial"
-                            ? "warning"
-                            : "neutral"
-                    }
-                  >
-                    {row.status.toUpperCase()}
-                  </Badge>
-                </Td>
-              </tr>
-            ))}
+            {data.schedule.map((row) => {
+              const totalPaid = row.paidInterestPaise + row.paidPrincipalPaise;
+              const totalUnpaid = row.unpaidInterestPaise + row.unpaidPrincipalPaise;
+              return (
+                <tr key={row.periodNumber} className="hover:bg-slate-50/70">
+                  <Td className="font-mono text-xs">{row.periodNumber}</Td>
+                  <Td className="text-xs text-slate-500">
+                    {row.periodStart} → {row.dueDate} ({row.daysInPeriod}d)
+                  </Td>
+                  <Td className="text-xs font-medium">{row.dueDate}</Td>
+                  <Td className="tabular-nums text-xs">{formatINR(row.principalBasisPaise)}</Td>
+                  {isEmiLoan && (
+                    <Td className="tabular-nums text-xs text-blue-700 font-medium">
+                      {formatINR(row.scheduledPrincipalPaise)}
+                    </Td>
+                  )}
+                  <Td className="tabular-nums font-medium">{formatINR(row.scheduledInterestPaise)}</Td>
+                  {isEmiLoan && (
+                    <Td className="tabular-nums font-semibold text-slate-900">
+                      {formatINR(row.totalInstallmentPaise)}
+                    </Td>
+                  )}
+                  <Td className="tabular-nums text-emerald-700">{formatINR(totalPaid)}</Td>
+                  <Td className="tabular-nums font-semibold text-slate-900">
+                    {formatINR(totalUnpaid)}
+                  </Td>
+                  {isEmiLoan && (
+                    <Td className="tabular-nums text-xs text-slate-500">
+                      {formatINR(row.closingBalancePaise)}
+                    </Td>
+                  )}
+                  <Td>
+                    <Badge
+                      variant={
+                        row.status === "paid"
+                          ? "success"
+                          : row.status === "overdue"
+                            ? "danger"
+                            : row.status === "due" || row.status === "partial"
+                              ? "warning"
+                              : "neutral"
+                      }
+                    >
+                      {row.status.toUpperCase()}
+                    </Badge>
+                  </Td>
+                </tr>
+              );
+            })}
           </tbody>
         </Table>
       </Card>
@@ -545,6 +676,11 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
                   <Td className="text-xs text-slate-600 tabular-nums">
                     {formatINR(p.interestAllocatedPaise)} / {formatINR(p.principalAllocatedPaise)} /{" "}
                     {formatINR(p.feeAllocatedPaise)}
+                    {(p.excessCreditPaise ?? 0) > 0 && (
+                      <span className="block text-[11px] font-semibold text-blue-700">
+                        + Extra Credit: {formatINR(p.excessCreditPaise ?? 0)}
+                      </span>
+                    )}
                   </Td>
                   <Td className="text-xs">
                     <span className="uppercase font-medium">{p.method.replace("_", " ")}</span>
@@ -555,7 +691,10 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() =>
+                        onClick={async () => {
+                          const { downloadPaymentReceiptPDF } = await import(
+                            "@/lib/exports/pdf"
+                          );
                           downloadPaymentReceiptPDF({
                             businessName: data.business.businessName,
                             businessAddress: data.business.businessAddress,
@@ -574,8 +713,8 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
                             feeAllocatedPaise: p.feeAllocatedPaise,
                             notes: p.notes,
                             recordedBy: p.createdByName,
-                          })
-                        }
+                          });
+                        }}
                       >
                         <Download className="h-3.5 w-3.5" />
                         Receipt
@@ -625,8 +764,15 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
               <Select
                 id="pay-type"
                 value={payType}
-                onChange={(e) => setPayType(e.target.value as "interest" | "principal" | "partial")}
+                onChange={(e) =>
+                  setPayType(
+                    e.target.value as "interest" | "principal" | "partial" | "emi"
+                  )
+                }
               >
+                {isEmiLoan && (
+                  <option value="emi">EMI Installment (Interest + Principal)</option>
+                )}
                 <option value="interest">Interest Only</option>
                 <option value="principal">Principal Repayment</option>
                 <option value="partial">Partial / Mixed Allocation</option>
@@ -842,6 +988,53 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
           </div>
         </form>
       </Modal>
+
+      <ModifyLoanModal
+        open={modifyOpen}
+        onClose={() => setModifyOpen(false)}
+        todayKey={todayKey}
+        loan={{
+          id: data.loan.id,
+          loanNumber: data.loan.loanNumber,
+          customerName: data.loan.customerName,
+          principalPaise: data.loan.principalPaise,
+          outstandingPrincipalPaise: data.loan.outstandingPrincipalPaise,
+          totalPrincipalPaidPaise: data.loan.totalPrincipalPaidPaise,
+          totalInterestPaidPaise: data.loan.totalInterestPaidPaise,
+          ratePercent: data.loan.ratePercent,
+          ratePeriod: data.loan.ratePeriod as "per_month" | "per_year",
+          collectionFrequency: data.loan.collectionFrequency as "monthly" | "yearly",
+          interestMethod: data.loan.interestMethod as
+            | "simple_original"
+            | "simple_reducing"
+            | "emi_reducing"
+            | "emi_flat",
+          collectionType: data.loan.collectionType as
+            | "interest_only"
+            | "interest_and_principal"
+            | "emi",
+          dayCountConvention: data.loan.dayCountConvention as
+            | "30_360"
+            | "actual_365"
+            | "actual_actual",
+          roundingMode: data.loan.roundingMode as "nearest_rupee" | "exact_paise",
+          gracePeriodDays: data.loan.gracePeriodDays,
+          lateFeeEnabled: data.loan.lateFeeEnabled,
+          lateFeeType: data.loan.lateFeeType as "none" | "flat_paise" | "percent_per_month",
+          lateFeeValue: data.loan.lateFeeValue,
+          allocationOrder: data.loan.allocationOrder as
+            | "fees_interest_principal"
+            | "interest_first"
+            | "principal_first",
+          earlySettlementRule: data.loan.earlySettlementRule as
+            | "pro_rata_days"
+            | "full_period"
+            | "no_penalty",
+          tenurePeriods: data.loan.tenurePeriods,
+          startDate: data.loan.startDate,
+          notes: data.loan.notes,
+        }}
+      />
     </div>
   );
 }

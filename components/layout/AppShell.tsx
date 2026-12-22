@@ -3,6 +3,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/hooks/useLoanManagerQueries";
 import {
   LayoutDashboard,
   Users,
@@ -44,24 +46,69 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
 
-  const handleGlobalSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = searchQuery.trim();
-    if (q) {
-      router.push(`/customers?q=${encodeURIComponent(q)}`);
-    } else {
-      router.push("/customers");
-    }
-  };
+  const handleGlobalSearch = React.useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const q = searchQuery.trim();
+      if (q) {
+        router.push(`/customers?q=${encodeURIComponent(q)}`);
+      } else {
+        router.push("/customers");
+      }
+    },
+    [router, searchQuery]
+  );
 
-  const handleLogout = async () => {
+  const handleLogout = React.useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" });
+    queryClient.clear();
     router.push("/login");
     router.refresh();
-  };
+  }, [queryClient, router]);
+
+  const handlePrefetchRoute = React.useCallback(
+    (href: string) => {
+      router.prefetch(href);
+      const endpointMap: Record<string, { key: readonly unknown[]; url: string }> = {
+        "/dashboard": {
+          key: queryKeys.dashboard("this_month"),
+          url: "/api/data/dashboard?period=this_month",
+        },
+        "/customers": {
+          key: queryKeys.customers(""),
+          url: "/api/data/customers",
+        },
+        "/loans": {
+          key: queryKeys.loans("all", ""),
+          url: "/api/data/loans",
+        },
+        "/payments": {
+          key: queryKeys.payments(""),
+          url: "/api/data/payments",
+        },
+        "/reminders": {
+          key: queryKeys.reminders(),
+          url: "/api/data/reminders",
+        },
+      };
+      const target = endpointMap[href];
+      if (target) {
+        queryClient.prefetchQuery({
+          queryKey: target.key,
+          queryFn: async () => {
+            const res = await fetch(target.url, { credentials: "same-origin" });
+            if (!res.ok) throw new Error("Prefetch failed");
+            return res.json();
+          },
+        });
+      }
+    },
+    [queryClient, router]
+  );
 
   const initial = user.name.trim().charAt(0).toUpperCase() || "A";
 
@@ -90,6 +137,7 @@ export function AppShell({
             <Link
               key={item.href}
               href={item.href}
+              onMouseEnter={() => handlePrefetchRoute(item.href)}
               onClick={() => setMobileOpen(false)}
               className={cn(
                 "flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",

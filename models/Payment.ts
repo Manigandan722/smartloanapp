@@ -12,6 +12,7 @@ export interface IPayment extends Document {
   interestAllocatedPaise: number;
   feeAllocatedPaise: number;
   creditAppliedPaise: number;
+  excessCreditPaise: number;
   paymentDate: Date;
   method: PaymentMethod;
   reference?: string;
@@ -41,7 +42,7 @@ const PaymentSchema = new Schema<IPayment>(
     },
     paymentType: {
       type: String,
-      enum: ["interest", "principal", "partial", "settlement", "fee", "credit", "reversal"],
+      enum: ["interest", "principal", "partial", "emi", "settlement", "fee", "credit", "reversal"],
       required: true,
     },
     amountPaise: { type: Number, required: true },
@@ -49,6 +50,7 @@ const PaymentSchema = new Schema<IPayment>(
     interestAllocatedPaise: { type: Number, required: true, default: 0 },
     feeAllocatedPaise: { type: Number, required: true, default: 0 },
     creditAppliedPaise: { type: Number, required: true, default: 0 },
+    excessCreditPaise: { type: Number, required: true, default: 0 },
     paymentDate: { type: Date, required: true, index: true },
     method: {
       type: String,
@@ -74,7 +76,9 @@ const PaymentSchema = new Schema<IPayment>(
 );
 
 PaymentSchema.index({ loanId: 1, paymentDate: 1, createdAt: 1 });
-PaymentSchema.index({ paymentDate: -1 });
+PaymentSchema.index({ customerId: 1, paymentDate: -1 });
+PaymentSchema.index({ paymentDate: -1, createdAt: -1 });
+PaymentSchema.index({ entryKind: 1, reversedPaymentId: 1 });
 
 // Enforce immutability at the Mongoose middleware level
 PaymentSchema.pre("findOneAndUpdate", function () {

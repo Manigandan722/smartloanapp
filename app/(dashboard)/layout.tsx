@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import { AppShell } from "@/components/layout/AppShell";
+import { QueryProvider } from "@/components/providers/QueryProvider";
 import { getBusinessSettings } from "@/lib/settings-helper";
 import { Reminder } from "@/models/Reminder";
 
@@ -18,22 +19,25 @@ export default async function DashboardLayout({
   let pendingReminderCount = 0;
 
   try {
-    const settings = await getBusinessSettings();
+    const [settings, count] = await Promise.all([
+      getBusinessSettings(),
+      Reminder.countDocuments({ status: { $in: ["due", "overdue"] } }),
+    ]);
     businessName = settings.businessName || businessName;
-    pendingReminderCount = await Reminder.countDocuments({
-      status: { $in: ["due", "overdue"] },
-    });
+    pendingReminderCount = count;
   } catch {
     // Allow rendering graceful DB configuration warning inside page if MongoDB URI is unset
   }
 
   return (
-    <AppShell
-      user={user}
-      businessName={businessName}
-      pendingReminderCount={pendingReminderCount}
-    >
-      {children}
-    </AppShell>
+    <QueryProvider>
+      <AppShell
+        user={user}
+        businessName={businessName}
+        pendingReminderCount={pendingReminderCount}
+      >
+        {children}
+      </AppShell>
+    </QueryProvider>
   );
 }

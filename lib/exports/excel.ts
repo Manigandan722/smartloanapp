@@ -1,5 +1,3 @@
-import ExcelJS from "exceljs";
-
 export async function downloadExcelReport(params: {
   filename: string;
   sheetName: string;
@@ -7,6 +5,9 @@ export async function downloadExcelReport(params: {
   columns: Array<{ header: string; key: string; width?: number }>;
   rows: Array<Record<string, string | number>>;
 }) {
+  const ExcelJSModule = await import("exceljs");
+  const ExcelJS = ExcelJSModule.default ?? ExcelJSModule;
+
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Smart Loan Manager";
   workbook.created = new Date();
@@ -23,7 +24,6 @@ export async function downloadExcelReport(params: {
     width: c.width ?? 18,
   }));
 
-  // Place headers cleanly on row 3
   const headerRow = sheet.getRow(3);
   params.columns.forEach((col, i) => {
     const cell = headerRow.getCell(i + 1);

@@ -21,13 +21,21 @@ export async function listReminders() {
   const todayKey = toBusinessDateKey(new Date(), timeZone);
   const todayUTC = parseBusinessDateUTC(todayKey, timeZone);
 
-  const reminders = await Reminder.find({}).sort({ dueDate: 1, createdAt: -1 }).lean();
-  const loanIds = [...new Set(reminders.map((r) => String(r.loanId)))];
-  const customerIds = [...new Set(reminders.map((r) => String(r.customerId)))];
+  const reminders = await Reminder.find({})
+    .select(
+      "loanId customerId dueDate expectedAmountPaise channel status message sentAt sentBy"
+    )
+    .sort({ dueDate: 1, createdAt: -1 })
+    .lean();
+
+  if (reminders.length === 0) return [];
+
+  const loanIds = [...new Set(reminders.map((r) => r.loanId))];
+  const customerIds = [...new Set(reminders.map((r) => r.customerId))];
 
   const [loans, customers] = await Promise.all([
-    Loan.find({ _id: { $in: loanIds } }).lean(),
-    Customer.find({ _id: { $in: customerIds } }).lean(),
+    Loan.find({ _id: { $in: loanIds } }).select("loanNumber").lean(),
+    Customer.find({ _id: { $in: customerIds } }).select("name phone").lean(),
   ]);
 
   const loanMap = new Map(loans.map((l) => [String(l._id), l]));

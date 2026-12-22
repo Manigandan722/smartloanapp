@@ -5,11 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Plus, Search, Eye, Calculator, ShieldCheck } from "lucide-react";
+import { Plus, Search, Eye, Calculator, ShieldCheck, Pencil, Wallet } from "lucide-react";
+import { ModifyLoanModal, type EditableLoanData } from "@/components/loans/ModifyLoanModal";
 import { createLoanSchema, type CreateLoanInput } from "@/schemas/loan";
-import { createLoan } from "@/actions/loans";
+import {
+  useCreateLoanMutation,
+  useLoansQuery,
+} from "@/hooks/useLoanManagerQueries";
+import { useDebounce } from "@/hooks/useDebounce";
 import { formatINR, rupeesToPaise } from "@/lib/calculations/money";
-import { calculatePeriodInterestPaise } from "@/lib/calculations/interest";
+import {
+  calculateEmiSummary,
+  calculatePeriodInterestPaise,
+} from "@/lib/calculations/interest";
 import { addMonthsUTC, formatUTCDateKey, parseBusinessDateUTC } from "@/lib/timezone";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,13 +37,24 @@ export interface LoanRow {
   outstandingPrincipalPaise: number;
   totalPrincipalPaidPaise: number;
   totalInterestPaidPaise: number;
+  totalCreditsPaise?: number;
   scheduledPeriodInterestPaise: number;
+  emiAmountPaise?: number;
+  tenurePeriods?: number;
   ratePercent: number;
   ratePeriod: "per_month" | "per_year";
   collectionFrequency: "monthly" | "yearly";
-  interestMethod: "simple_original" | "simple_reducing";
-  collectionType: "interest_only" | "interest_and_principal";
+  interestMethod: "simple_original" | "simple_reducing" | "emi_reducing" | "emi_flat";
+  collectionType: "interest_only" | "interest_and_principal" | "emi";
   dayCountConvention: "30_360" | "actual_365" | "actual_actual";
+  roundingMode: "nearest_rupee" | "exact_paise";
+  gracePeriodDays: number;
+  lateFeeEnabled: boolean;
+  lateFeeType: "none" | "flat_paise" | "percent_per_month";
+  lateFeeValue: number;
+  allocationOrder: "fees_interest_principal" | "interest_first" | "principal_first";
+  earlySettlementRule: "pro_rata_days" | "full_period" | "no_penalty";
+  notes: string;
   startDate: string;
   nextDueDate: string;
   status: "active" | "overdue" | "closed" | "settled";
@@ -51,7 +70,7 @@ export interface CustomerOption {
 export interface DefaultLoanSettings {
   defaultRatePeriod: "per_month" | "per_year";
   defaultCollectionFrequency: "monthly" | "yearly";
-  defaultInterestMethod: "simple_original" | "simple_reducing";
+  defaultInterestMethod: "simple_original" | "simple_reducing" | "emi_reducing" | "emi_flat";
   defaultDayCountConvention: "30_360" | "actual_365" | "actual_actual";
   defaultRoundingMode: "nearest_rupee" | "exact_paise";
   defaultGracePeriodDays: number;
@@ -76,14 +95,25 @@ export function LoansClient({
 }) {
   const router = useRouter();
   const [search, setSearch] = React.useState("");
+  const debouncedSearch = useDebounce(search, 250);
   const [statusFilter, setStatusFilter] = React.useState("all");
   const [modalOpen, setModalOpen] = React.useState(Boolean(openNewByDefault));
+  const [editingLoan, setEditingLoan] = React.useState<EditableLoanData | null>(null);
   const [serverError, setServerError] = React.useState("");
+
+  const { data: loans = initialLoans } = useLoansQuery(
+    statusFilter,
+    debouncedSearch,
+    initialLoans,
+    statusFilter === "all" && debouncedSearch === ""
+  );
+  const createLoanMutation = useCreateLoanMutation();
 
   const {
     register,
     handleSubmit,
     watch,
+    setValue,
     reset,
     formState: { errors, isSubmitting },
   } = useForm<CreateLoanInput>({
@@ -93,9 +123,17 @@ export function LoansClient({
       principalRupees: 100000,
       ratePercent: 2,
       ratePeriod: defaults.defaultRatePeriod,
-      collectionFrequency: defaults.defaultCollectionFrequency,
+      collectionFrequency:
+        defaults.defaultInterestMethod === "emi_reducing" ||
+        defaults.defaultInterestMethod === "emi_flat"
+          ? "monthly"
+          : defaults.defaultCollectionFrequency,
       interestMethod: defaults.defaultInterestMethod,
-      collectionType: "interest_only",
+      collectionType:
+        defaults.defaultInterestMethod === "emi_reducing" ||
+        defaults.defaultInterestMethod === "emi_flat"
+          ? "emi"
+          : "interest_only",
       dayCountConvention: defaults.defaultDayCountConvention,
       roundingMode: defaults.defaultRoundingMode,
       gracePeriodDays: defaults.defaultGracePeriodDays,
@@ -106,12 +144,20 @@ export function LoansClient({
       earlySettlementRule: defaults.defaultEarlySettlementRule,
       startDate: todayKey,
       tenurePeriods: 12,
+      alreadyPaidPrincipalRupees: 0,
+      alreadyPaidInterestRupees: 0,
+      alreadyPaidMethod: "cash",
+      alreadyPaidDate: todayKey,
       notes: "",
       conventionConfirmed: false,
     },
   });
 
   const watched = watch();
+  const isEmiMode =
+    watched.collectionType === "emi" ||
+    watched.interestMethod === "emi_reducing" ||
+    watched.interestMethod === "emi_flat";
 
   const livePreview = React.useMemo(() => {
     try {
@@ -120,6 +166,44 @@ export function LoansClient({
       const start = parseBusinessDateUTC(watched.startDate || todayKey);
       const monthsStep = watched.collectionFrequency === "monthly" ? 1 : 12;
       const firstDue = addMonthsUTC(start, monthsStep);
+
+      if (
+        watched.collectionType === "emi" ||
+        watched.interestMethod === "emi_reducing" ||
+        watched.interestMethod === "emi_flat"
+      ) {
+        const tenure = Math.max(1, Number(watched.tenurePeriods) || 12);
+        const emiMethod =
+          watched.interestMethod === "emi_flat" ? "emi_flat" : "emi_reducing";
+        const emi = calculateEmiSummary({
+          loan: {
+            principalPaise: pPaise,
+            ratePercent: rate,
+            ratePeriod: watched.ratePeriod,
+            collectionFrequency: "monthly",
+            interestMethod: emiMethod,
+            dayCountConvention: watched.dayCountConvention,
+            roundingMode: watched.roundingMode,
+            gracePeriodDays: Number(watched.gracePeriodDays) || 0,
+            allocationOrder: watched.allocationOrder,
+            earlySettlementRule: watched.earlySettlementRule,
+            startDate: watched.startDate || todayKey,
+            tenurePeriods: tenure,
+          },
+          entries: [],
+          asOfDate: todayKey,
+        });
+        return {
+          isEmi: true,
+          periodInterestPaise: emi.schedule[0]?.scheduledInterestPaise ?? 0,
+          monthlyEmiPaise: emi.monthlyEmiPaise,
+          totalInterestPaise: emi.totalInterestPaise,
+          totalPayablePaise: emi.totalPayablePaise,
+          schedule: emi.schedule,
+          firstDueDate: formatUTCDateKey(firstDue),
+        };
+      }
+
       const periodInterestPaise = calculatePeriodInterestPaise({
         principalPaise: pPaise,
         ratePercent: rate,
@@ -131,33 +215,60 @@ export function LoansClient({
         periodEnd: firstDue,
       });
       return {
+        isEmi: false,
         periodInterestPaise,
+        monthlyEmiPaise: 0,
+        totalInterestPaise: 0,
+        totalPayablePaise: 0,
+        schedule: [],
         firstDueDate: formatUTCDateKey(firstDue),
       };
     } catch {
-      return { periodInterestPaise: 0, firstDueDate: "—" };
+      return {
+        isEmi: false,
+        periodInterestPaise: 0,
+        monthlyEmiPaise: 0,
+        totalInterestPaise: 0,
+        totalPayablePaise: 0,
+        schedule: [],
+        firstDueDate: "—",
+      };
     }
   }, [
     watched.principalRupees,
     watched.ratePercent,
     watched.ratePeriod,
     watched.collectionFrequency,
+    watched.collectionType,
+    watched.interestMethod,
+    watched.tenurePeriods,
+    watched.gracePeriodDays,
+    watched.allocationOrder,
+    watched.earlySettlementRule,
     watched.dayCountConvention,
     watched.roundingMode,
     watched.startDate,
     todayKey,
   ]);
 
-  const openModal = () => {
+  const openModal = React.useCallback(() => {
     setServerError("");
     reset({
       customerId: preselectedCustomerId || "",
       principalRupees: 100000,
       ratePercent: 2,
       ratePeriod: defaults.defaultRatePeriod,
-      collectionFrequency: defaults.defaultCollectionFrequency,
+      collectionFrequency:
+        defaults.defaultInterestMethod === "emi_reducing" ||
+        defaults.defaultInterestMethod === "emi_flat"
+          ? "monthly"
+          : defaults.defaultCollectionFrequency,
       interestMethod: defaults.defaultInterestMethod,
-      collectionType: "interest_only",
+      collectionType:
+        defaults.defaultInterestMethod === "emi_reducing" ||
+        defaults.defaultInterestMethod === "emi_flat"
+          ? "emi"
+          : "interest_only",
       dayCountConvention: defaults.defaultDayCountConvention,
       roundingMode: defaults.defaultRoundingMode,
       gracePeriodDays: defaults.defaultGracePeriodDays,
@@ -168,27 +279,62 @@ export function LoansClient({
       earlySettlementRule: defaults.defaultEarlySettlementRule,
       startDate: todayKey,
       tenurePeriods: 12,
+      alreadyPaidPrincipalRupees: 0,
+      alreadyPaidInterestRupees: 0,
+      alreadyPaidMethod: "cash",
+      alreadyPaidDate: todayKey,
       notes: "",
       conventionConfirmed: false,
     });
     setModalOpen(true);
-  };
+  }, [defaults, preselectedCustomerId, reset, todayKey]);
 
-  const onSubmit = async (values: CreateLoanInput) => {
-    setServerError("");
-    const res = await createLoan(values);
-    if (!res.ok) {
-      setServerError(res.error);
-      return;
-    }
-    setModalOpen(false);
-    router.push(`/loans/${res.id}`);
-    router.refresh();
-  };
+  const openModify = React.useCallback((l: LoanRow) => {
+    setEditingLoan({
+      id: l.id,
+      loanNumber: l.loanNumber,
+      customerName: l.customerName,
+      principalPaise: l.principalPaise,
+      outstandingPrincipalPaise: l.outstandingPrincipalPaise,
+      totalPrincipalPaidPaise: l.totalPrincipalPaidPaise,
+      totalInterestPaidPaise: l.totalInterestPaidPaise,
+      ratePercent: l.ratePercent,
+      ratePeriod: l.ratePeriod,
+      collectionFrequency: l.collectionFrequency,
+      interestMethod: l.interestMethod,
+      collectionType: l.collectionType,
+      dayCountConvention: l.dayCountConvention,
+      roundingMode: l.roundingMode,
+      gracePeriodDays: l.gracePeriodDays,
+      lateFeeEnabled: l.lateFeeEnabled,
+      lateFeeType: l.lateFeeType,
+      lateFeeValue: l.lateFeeValue,
+      allocationOrder: l.allocationOrder,
+      earlySettlementRule: l.earlySettlementRule,
+      tenurePeriods: l.tenurePeriods,
+      startDate: l.startDate,
+      notes: l.notes,
+    });
+  }, []);
+
+  const onSubmit = React.useCallback(
+    async (values: CreateLoanInput) => {
+      setServerError("");
+      const res = await createLoanMutation.mutateAsync(values);
+      if (!res.ok) {
+        setServerError(res.error);
+        return;
+      }
+      setModalOpen(false);
+      router.push(`/loans/${res.id}`);
+      router.refresh();
+    },
+    [createLoanMutation, router]
+  );
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    return initialLoans.filter((l) => {
+    return loans.filter((l) => {
       if (statusFilter !== "all" && l.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -197,7 +343,7 @@ export function LoansClient({
         l.customerPhone.toLowerCase().includes(q)
       );
     });
-  }, [initialLoans, search, statusFilter]);
+  }, [loans, search, statusFilter]);
 
   return (
     <div className="space-y-5">
@@ -289,37 +435,69 @@ export function LoansClient({
                       {l.ratePercent}% {l.ratePeriod === "per_month" ? "per month" : "per year"}
                     </span>
                     <span className="block text-slate-500">
-                      {l.collectionFrequency} &middot;{" "}
-                      {l.interestMethod === "simple_reducing" ? "Reducing" : "Original"}
+                      {l.collectionType === "emi"
+                        ? `${l.interestMethod === "emi_flat" ? "EMI Flat" : "EMI Reducing"} (${
+                            l.tenurePeriods || 12
+                          } mo)`
+                        : `${l.collectionFrequency} · ${
+                            l.interestMethod === "simple_reducing" ? "Reducing" : "Original"
+                          }`}
                     </span>
                   </Td>
                   <Td className="tabular-nums text-emerald-700 font-medium">
-                    {formatINR(l.scheduledPeriodInterestPaise)}
-                    <span className="block text-[10px] text-slate-400">
-                      per {l.collectionFrequency === "monthly" ? "month" : "year"}
-                    </span>
+                    {l.collectionType === "emi" && l.emiAmountPaise ? (
+                      <>
+                        {formatINR(l.emiAmountPaise)}
+                        <span className="block text-[10px] text-slate-400">EMI / month</span>
+                      </>
+                    ) : (
+                      <>
+                        {formatINR(l.scheduledPeriodInterestPaise)}
+                        <span className="block text-[10px] text-slate-400">
+                          per {l.collectionFrequency === "monthly" ? "month" : "year"}
+                        </span>
+                      </>
+                    )}
                   </Td>
                   <Td className="text-xs whitespace-nowrap">{l.nextDueDate}</Td>
                   <Td>
-                    <Badge
-                      variant={
-                        l.status === "overdue"
-                          ? "danger"
-                          : l.status === "active"
-                            ? "success"
-                            : "info"
-                      }
-                    >
-                      {l.status.toUpperCase()}
-                    </Badge>
+                    <div className="flex flex-col items-start gap-1">
+                      <Badge
+                        variant={
+                          l.status === "overdue"
+                            ? "danger"
+                            : l.status === "active"
+                              ? "success"
+                              : "info"
+                        }
+                      >
+                        {l.status.toUpperCase()}
+                      </Badge>
+                      {(l.totalCreditsPaise ?? 0) > 0 && (
+                        <Badge variant="warning">
+                          Extra Credit: {formatINR(l.totalCreditsPaise ?? 0)}
+                        </Badge>
+                      )}
+                    </div>
                   </Td>
                   <Td className="text-right">
-                    <Link href={`/loans/${l.id}`}>
-                      <Button variant="outline" size="sm">
-                        <Eye className="h-3.5 w-3.5" />
-                        Details
+                    <div className="inline-flex items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openModify(l)}
+                        title="Modify loan or deduct already paid amount"
+                      >
+                        <Pencil className="h-3.5 w-3.5 text-slate-600" />
+                        Modify
                       </Button>
-                    </Link>
+                      <Link href={`/loans/${l.id}`}>
+                        <Button variant="outline" size="sm">
+                          <Eye className="h-3.5 w-3.5" />
+                          Details
+                        </Button>
+                      </Link>
+                    </div>
                   </Td>
                 </tr>
               ))
@@ -398,7 +576,11 @@ export function LoansClient({
 
             <div>
               <Label htmlFor="loan-freq">Collection Frequency *</Label>
-              <Select id="loan-freq" {...register("collectionFrequency")}>
+              <Select
+                id="loan-freq"
+                disabled={isEmiMode}
+                {...register("collectionFrequency")}
+              >
                 <option value="monthly">Monthly Collection</option>
                 <option value="yearly">Yearly Collection</option>
               </Select>
@@ -416,19 +598,112 @@ export function LoansClient({
 
             <div>
               <Label htmlFor="loan-ctype">Collection Type *</Label>
-              <Select id="loan-ctype" {...register("collectionType")}>
+              <Select
+                id="loan-ctype"
+                {...register("collectionType", {
+                  onChange: (e) => {
+                    if (e.target.value === "emi") {
+                      setValue("collectionFrequency", "monthly");
+                      if (
+                        watched.interestMethod !== "emi_reducing" &&
+                        watched.interestMethod !== "emi_flat"
+                      ) {
+                        setValue("interestMethod", "emi_reducing");
+                      }
+                      if (!watched.tenurePeriods) setValue("tenurePeriods", 12);
+                    } else if (
+                      watched.interestMethod === "emi_reducing" ||
+                      watched.interestMethod === "emi_flat"
+                    ) {
+                      setValue("interestMethod", "simple_reducing");
+                    }
+                  },
+                })}
+              >
                 <option value="interest_only">Monthly/Yearly Interest Only</option>
                 <option value="interest_and_principal">Interest + Principal</option>
+                <option value="emi">EMI (Equal Monthly Installments)</option>
               </Select>
             </div>
 
             <div>
-              <Label htmlFor="loan-method">Principal Basis *</Label>
-              <Select id="loan-method" {...register("interestMethod")}>
+              <Label htmlFor="loan-method">Principal / EMI Basis *</Label>
+              <Select
+                id="loan-method"
+                {...register("interestMethod", {
+                  onChange: (e) => {
+                    if (
+                      e.target.value === "emi_reducing" ||
+                      e.target.value === "emi_flat"
+                    ) {
+                      setValue("collectionType", "emi");
+                      setValue("collectionFrequency", "monthly");
+                      if (!watched.tenurePeriods) setValue("tenurePeriods", 12);
+                    } else if (watched.collectionType === "emi") {
+                      setValue("collectionType", "interest_and_principal");
+                    }
+                  },
+                })}
+              >
                 <option value="simple_reducing">Simple (Reducing Principal)</option>
                 <option value="simple_original">Simple (Original Principal)</option>
+                <option value="emi_reducing">EMI — Reducing Balance</option>
+                <option value="emi_flat">EMI — Flat Rate ((Principal + Interest) / Mo)</option>
               </Select>
             </div>
+          </div>
+
+          {/* EMI / Tenure Month Quick Presets */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <Label htmlFor="loan-tenure" className="mb-0">
+                  {isEmiMode ? "EMI Tenure (Months) *" : "Loan Tenure / Months (Optional)"}
+                </Label>
+                <p className="text-[11px] text-slate-500">
+                  Choose a preset (3, 6, 12, or 24 months) or enter any custom number of months.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: "3 Months", value: 3 },
+                  { label: "6 Months", value: 6 },
+                  { label: "1 Year (12 Mo)", value: 12 },
+                  { label: "24 Months", value: 24 },
+                ].map((preset) => {
+                  const active = Number(watched.tenurePeriods) === preset.value;
+                  return (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      onClick={() =>
+                        setValue("tenurePeriods", preset.value, { shouldValidate: true })
+                      }
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold border transition cursor-pointer ${
+                        active
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-400"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <div className="w-24">
+                  <Input
+                    id="loan-tenure"
+                    type="number"
+                    min={1}
+                    max={360}
+                    placeholder="Months"
+                    {...register("tenurePeriods")}
+                  />
+                </div>
+              </div>
+            </div>
+            {errors.tenurePeriods && (
+              <p className="text-xs text-red-600">{errors.tenurePeriods.message}</p>
+            )}
           </div>
 
           {/* Calculation Rules */}
@@ -458,7 +733,7 @@ export function LoansClient({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="loan-alloc">Allocation Order</Label>
                 <Select id="loan-alloc" {...register("allocationOrder")}>
@@ -474,10 +749,6 @@ export function LoansClient({
                   <option value="full_period">Full Current Period</option>
                   <option value="no_penalty">No Penalty (Exact Days)</option>
                 </Select>
-              </div>
-              <div>
-                <Label htmlFor="loan-tenure">Expected Periods (Optional)</Label>
-                <Input id="loan-tenure" type="number" min={1} {...register("tenurePeriods")} />
               </div>
             </div>
 
@@ -512,29 +783,161 @@ export function LoansClient({
           </div>
 
           {/* Live Calculation Preview */}
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <Calculator className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
-              <div className="text-xs text-emerald-900">
-                <p className="font-bold">Calculation Preview (Period 1)</p>
-                <p className="text-emerald-800 mt-0.5">
-                  Rate: <strong>{watched.ratePercent || 0}%</strong>{" "}
-                  {watched.ratePeriod === "per_month" ? "per month" : "per year"} &middot;
-                  Collected{" "}
-                  <strong>{watched.collectionFrequency}</strong> &middot;{" "}
-                  {watched.interestMethod === "simple_reducing"
-                    ? "Reducing principal"
-                    : "Original principal"}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Calculator className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="text-xs text-emerald-900">
+                  <p className="font-bold">
+                    {livePreview.isEmi
+                      ? `EMI Calculation Preview (${watched.tenurePeriods || 12} Months)`
+                      : "Calculation Preview (Period 1)"}
+                  </p>
+                  <p className="text-emerald-800 mt-0.5">
+                    Rate: <strong>{watched.ratePercent || 0}%</strong>{" "}
+                    {watched.ratePeriod === "per_month" ? "per month" : "per year"} &middot;
+                    Collected <strong>{watched.collectionFrequency}</strong> &middot;{" "}
+                    {watched.interestMethod === "emi_flat"
+                      ? "Flat-rate EMI ((Principal + Total Interest) / Months)"
+                      : watched.interestMethod === "emi_reducing"
+                        ? "Reducing-balance EMI"
+                        : watched.interestMethod === "simple_reducing"
+                          ? "Reducing principal"
+                          : "Original principal"}
+                  </p>
+                </div>
+              </div>
+              <div className="text-left sm:text-right shrink-0">
+                <p className="text-base font-bold text-emerald-900">
+                  {livePreview.isEmi
+                    ? `${formatINR(livePreview.monthlyEmiPaise)} / mo`
+                    : formatINR(livePreview.periodInterestPaise)}
+                </p>
+                <p className="text-[11px] text-emerald-700">
+                  First Due: {livePreview.firstDueDate}
                 </p>
               </div>
             </div>
-            <div className="text-left sm:text-right shrink-0">
-              <p className="text-base font-bold text-emerald-900">
-                {formatINR(livePreview.periodInterestPaise)}
-              </p>
-              <p className="text-[11px] text-emerald-700">
-                First Due: {livePreview.firstDueDate}
-              </p>
+
+            {livePreview.isEmi && livePreview.schedule.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-emerald-200/80">
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="rounded-lg bg-white/80 px-3 py-2 border border-emerald-100">
+                    <span className="text-slate-500 block">Monthly EMI</span>
+                    <span className="font-bold text-slate-900">
+                      {formatINR(livePreview.monthlyEmiPaise)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-white/80 px-3 py-2 border border-emerald-100">
+                    <span className="text-slate-500 block">Total Interest</span>
+                    <span className="font-bold text-amber-700">
+                      {formatINR(livePreview.totalInterestPaise)}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-white/80 px-3 py-2 border border-emerald-100">
+                    <span className="text-slate-500 block">Total Payable</span>
+                    <span className="font-bold text-emerald-800">
+                      {formatINR(livePreview.totalPayablePaise)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="max-h-44 overflow-y-auto rounded-lg border border-emerald-200 bg-white">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-emerald-900/5 text-slate-600 sticky top-0">
+                      <tr>
+                        <th className="px-2.5 py-1.5 font-semibold">Mo</th>
+                        <th className="px-2.5 py-1.5 font-semibold">Due Date</th>
+                        <th className="px-2.5 py-1.5 font-semibold">Principal</th>
+                        <th className="px-2.5 py-1.5 font-semibold">Interest</th>
+                        <th className="px-2.5 py-1.5 font-semibold">Total EMI</th>
+                        <th className="px-2.5 py-1.5 font-semibold">Balance</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 tabular-nums">
+                      {livePreview.schedule.map((row) => (
+                        <tr key={row.periodNumber}>
+                          <td className="px-2.5 py-1 font-mono">{row.periodNumber}</td>
+                          <td className="px-2.5 py-1">{row.dueDate}</td>
+                          <td className="px-2.5 py-1">{formatINR(row.scheduledPrincipalPaise)}</td>
+                          <td className="px-2.5 py-1 text-amber-700">
+                            {formatINR(row.scheduledInterestPaise)}
+                          </td>
+                          <td className="px-2.5 py-1 font-semibold">
+                            {formatINR(row.totalInstallmentPaise)}
+                          </td>
+                          <td className="px-2.5 py-1 text-slate-500">
+                            {formatINR(row.closingBalancePaise)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Optional Prior / Already Paid Reduction */}
+          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-blue-950 flex items-center gap-1.5">
+                <Wallet className="h-4 w-4 text-blue-700" />
+                Already Paid Amount (Optional — Reduces Remaining Loan)
+              </span>
+              {Number(watched.alreadyPaidPrincipalRupees) > 0 && (
+                <span className="text-xs font-bold text-blue-800">
+                  Remaining Principal:{" "}
+                  {formatINR(
+                    Math.max(
+                      0,
+                      rupeesToPaise(Number(watched.principalRupees) || 0) -
+                        rupeesToPaise(Number(watched.alreadyPaidPrincipalRupees) || 0)
+                    )
+                  )}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div>
+                <Label htmlFor="add-already-prin">Already Paid Principal (₹)</Label>
+                <Input
+                  id="add-already-prin"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  {...register("alreadyPaidPrincipalRupees")}
+                />
+                {errors.alreadyPaidPrincipalRupees && (
+                  <p className="mt-1 text-xs text-red-600">
+                    {errors.alreadyPaidPrincipalRupees.message}
+                  </p>
+                )}
+              </div>
+              <div>
+                <Label htmlFor="add-already-int">Already Paid Interest (₹)</Label>
+                <Input
+                  id="add-already-int"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  {...register("alreadyPaidInterestRupees")}
+                />
+              </div>
+              <div>
+                <Label htmlFor="add-already-date">Paid Date</Label>
+                <Input id="add-already-date" type="date" {...register("alreadyPaidDate")} />
+              </div>
+              <div>
+                <Label htmlFor="add-already-method">Mode</Label>
+                <Select id="add-already-method" {...register("alreadyPaidMethod")}>
+                  <option value="cash">Cash</option>
+                  <option value="upi">UPI</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="cheque">Cheque</option>
+                  <option value="other">Other</option>
+                </Select>
+              </div>
             </div>
           </div>
 
@@ -566,7 +969,7 @@ export function LoansClient({
             )}
           </div>
 
-          <div className="flex justify-end gap-2.5 pt-2">
+            <div className="flex justify-end gap-2.5 pt-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
@@ -576,6 +979,13 @@ export function LoansClient({
           </div>
         </form>
       </Modal>
+
+      <ModifyLoanModal
+        open={Boolean(editingLoan)}
+        onClose={() => setEditingLoan(null)}
+        loan={editingLoan}
+        todayKey={todayKey}
+      />
     </div>
   );
 }

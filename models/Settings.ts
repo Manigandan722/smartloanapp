@@ -64,7 +64,7 @@ const SettingsSchema = new Schema<ISettings>(
     },
     defaultInterestMethod: {
       type: String,
-      enum: ["simple_original", "simple_reducing"],
+      enum: ["simple_original", "simple_reducing", "emi_reducing", "emi_flat"],
       default: "simple_reducing",
     },
     defaultDayCountConvention: {
