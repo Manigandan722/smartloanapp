@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Table, Td, Th } from "@/components/ui/table";
+import { FetchingIndicator } from "@/components/ui/skeleton";
 
 export interface CustomerRow {
   id: string;
@@ -53,7 +54,7 @@ export function CustomersClient({
   const [editing, setEditing] = React.useState<CustomerRow | null>(null);
   const [serverError, setServerError] = React.useState("");
 
-  const { data: customers = initialCustomers } = useCustomersQuery(
+  const { data: customers = initialCustomers, isFetching } = useCustomersQuery(
     debouncedSearch,
     initialCustomers,
     debouncedSearch === initialSearch
@@ -168,10 +169,13 @@ export function CustomersClient({
               className="pl-9"
             />
           </div>
-          <p className="text-xs text-slate-500">
-            Showing <span className="font-semibold text-slate-800">{filtered.length}</span>{" "}
-            customer{filtered.length === 1 ? "" : "s"}
-          </p>
+          <div className="flex items-center gap-2.5">
+            <FetchingIndicator isFetching={isFetching} label="Fetching customers..." />
+            <p className="text-xs text-slate-500">
+              Showing <span className="font-semibold text-slate-800">{filtered.length}</span>{" "}
+              customer{filtered.length === 1 ? "" : "s"}
+            </p>
+          </div>
         </div>
 
         <Table>

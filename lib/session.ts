@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import type { SessionUser, UserRole } from "@/types";
@@ -47,12 +48,12 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
   }
 }
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   return verifySessionToken(token);
-}
+});
 
 export async function requireAuth(): Promise<SessionUser> {
   const user = await getSessionUser();

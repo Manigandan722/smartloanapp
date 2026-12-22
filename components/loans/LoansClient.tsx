@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Table, Td, Th } from "@/components/ui/table";
+import { FetchingIndicator } from "@/components/ui/skeleton";
 
 export interface LoanRow {
   id: string;
@@ -101,7 +102,7 @@ export function LoansClient({
   const [editingLoan, setEditingLoan] = React.useState<EditableLoanData | null>(null);
   const [serverError, setServerError] = React.useState("");
 
-  const { data: loans = initialLoans } = useLoansQuery(
+  const { data: loans = initialLoans, isFetching } = useLoansQuery(
     statusFilter,
     debouncedSearch,
     initialLoans,
@@ -385,9 +386,12 @@ export function LoansClient({
               </Select>
             </div>
           </div>
-          <p className="text-xs text-slate-500">
-            {filtered.length} loan{filtered.length === 1 ? "" : "s"}
-          </p>
+          <div className="flex items-center gap-2.5">
+            <FetchingIndicator isFetching={isFetching} label="Fetching loans..." />
+            <p className="text-xs text-slate-500">
+              {filtered.length} loan{filtered.length === 1 ? "" : "s"}
+            </p>
+          </div>
         </div>
 
         <Table>

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import {
   Download,
   FileSpreadsheet,
@@ -10,22 +11,19 @@ import {
   IndianRupee,
 } from "lucide-react";
 import { useReportsQuery } from "@/hooks/useLoanManagerQueries";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-} from "recharts";
 import { formatINR } from "@/lib/calculations/money";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Table, Td, Th } from "@/components/ui/table";
+import { FetchingIndicator, Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+
+const ReportCollectionChart = dynamic(
+  () => import("@/components/reports/ReportCollectionChart").then((m) => m.ReportCollectionChart),
+  { ssr: false, loading: () => <Skeleton className="h-72 w-full rounded-xl" /> }
+);
 
 type ReportType = "collection" | "interest_income" | "outstanding" | "customer_statement";
 
@@ -316,9 +314,7 @@ export function ReportsClient({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isFetching && (
-            <span className="text-xs text-emerald-700 font-medium">Updating...</span>
-          )}
+          <FetchingIndicator isFetching={isFetching} label="Loading report..." />
           <Button variant="outline" onClick={handleExportExcel}>
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
             Export Excel
@@ -450,23 +446,7 @@ export function ReportsClient({
 
       {/* Chart */}
       {reportType !== "outstanding" && data.dailySeries.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Daily Collection Trend</CardTitle>
-          </CardHeader>
-          <CardContent className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.dailySeries}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748B" }} />
-                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
-                <Tooltip />
-                <Bar dataKey="principalRupees" name="Principal (₹)" stackId="a" fill="#15803D" />
-                <Bar dataKey="interestRupees" name="Interest (₹)" stackId="a" fill="#86EFAC" />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
+        <ReportCollectionChart dailySeries={data.dailySeries} />
       )}
 
       {/* Report Data Table */}

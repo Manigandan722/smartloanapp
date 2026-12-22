@@ -3,8 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
-import { queryKeys } from "@/hooks/useLoanManagerQueries";
+import { useIsFetching, useIsMutating, useQueryClient } from "@tanstack/react-query";
 import {
   LayoutDashboard,
   Users,
@@ -19,6 +18,7 @@ import {
   Menu,
   X,
   Sprout,
+  Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { SessionUser } from "@/types";
@@ -47,8 +47,23 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const isFetchingCount = useIsFetching();
+  const isMutatingCount = useIsMutating();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
+  const [navigatingTo, setNavigatingTo] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setNavigatingTo(null);
+  }, [pathname]);
+
+  React.useEffect(() => {
+    if (!navigatingTo) return;
+    const timer = setTimeout(() => setNavigatingTo(null), 8000);
+    return () => clearTimeout(timer);
+  }, [navigatingTo]);
+
+  const isBusy = Boolean(navigatingTo) || isFetchingCount > 0 || isMutatingCount > 0;
 
   const handleGlobalSearch = React.useCallback(
     (e: React.FormEvent) => {
@@ -73,41 +88,8 @@ export function AppShell({
   const handlePrefetchRoute = React.useCallback(
     (href: string) => {
       router.prefetch(href);
-      const endpointMap: Record<string, { key: readonly unknown[]; url: string }> = {
-        "/dashboard": {
-          key: queryKeys.dashboard("this_month"),
-          url: "/api/data/dashboard?period=this_month",
-        },
-        "/customers": {
-          key: queryKeys.customers(""),
-          url: "/api/data/customers",
-        },
-        "/loans": {
-          key: queryKeys.loans("all", ""),
-          url: "/api/data/loans",
-        },
-        "/payments": {
-          key: queryKeys.payments(""),
-          url: "/api/data/payments",
-        },
-        "/reminders": {
-          key: queryKeys.reminders(),
-          url: "/api/data/reminders",
-        },
-      };
-      const target = endpointMap[href];
-      if (target) {
-        queryClient.prefetchQuery({
-          queryKey: target.key,
-          queryFn: async () => {
-            const res = await fetch(target.url, { credentials: "same-origin" });
-            if (!res.ok) throw new Error("Prefetch failed");
-            return res.json();
-          },
-        });
-      }
     },
-    [queryClient, router]
+    [router]
   );
 
   const initial = user.name.trim().charAt(0).toUpperCase() || "A";
@@ -132,22 +114,34 @@ export function AppShell({
         {NAV_ITEMS.map((item) => {
           const isActive =
             pathname === item.href || pathname.startsWith(`${item.href}/`);
+          const isNavigatingItem = navigatingTo === item.href && !isActive;
           const Icon = item.icon;
           return (
             <Link
               key={item.href}
               href={item.href}
               onMouseEnter={() => handlePrefetchRoute(item.href)}
-              onClick={() => setMobileOpen(false)}
+              onClick={() => {
+                setMobileOpen(false);
+                if (!isActive) {
+                  setNavigatingTo(item.href);
+                }
+              }}
               className={cn(
                 "flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",
                 isActive
                   ? "bg-emerald-500 text-white shadow-sm"
-                  : "text-emerald-100/85 hover:bg-emerald-800/70 hover:text-white"
+                  : isNavigatingItem
+                    ? "bg-emerald-800 text-white"
+                    : "text-emerald-100/85 hover:bg-emerald-800/70 hover:text-white"
               )}
             >
               <span className="flex items-center gap-3">
-                <Icon className="h-4 w-4 shrink-0" />
+                {isNavigatingItem ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <Icon className="h-4 w-4 shrink-0" />
+                )}
                 {item.label}
               </span>
               {item.href === "/reminders" && pendingReminderCount > 0 && (
@@ -194,6 +188,17 @@ export function AppShell({
 
   return (
     <div className="min-h-screen flex bg-[#F3F7F5]">
+      {/* Top Progress Bar during route navigation or data sync */}
+      {isBusy && (
+        <div
+          className="fixed top-0 left-0 right-0 z-50 h-1 overflow-hidden bg-emerald-100"
+          role="progressbar"
+          aria-label="Loading"
+        >
+          <div className="h-full w-1/2 bg-emerald-500 animate-[pulse_0.9s_ease-in-out_infinite] translate-x-1/2 rounded-full" />
+        </div>
+      )}
+
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         {sidebarContent}
@@ -250,6 +255,12 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-3">
+            {isBusy && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {navigatingTo ? "Opening screen..." : "Syncing data..."}
+              </span>
+            )}
             <Link
               href="/reminders"
               className="relative rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition"

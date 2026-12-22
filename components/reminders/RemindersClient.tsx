@@ -20,6 +20,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, Td, Th } from "@/components/ui/table";
+import { FetchingIndicator } from "@/components/ui/skeleton";
 
 export interface ReminderRow {
   id: string;
@@ -49,7 +50,7 @@ export function RemindersClient({
   );
   const [syncMessage, setSyncMessage] = React.useState("");
 
-  const { data: reminders = initialReminders } = useRemindersQuery(initialReminders);
+  const { data: reminders = initialReminders, isFetching } = useRemindersQuery(initialReminders);
   const syncMutation = useSyncRemindersMutation();
   const updateMutation = useUpdateReminderMutation();
   const syncing = syncMutation.isPending;
@@ -158,6 +159,9 @@ export function RemindersClient({
           >
             All History ({counts.all})
           </Button>
+          <div className="ml-auto">
+            <FetchingIndicator isFetching={isFetching || syncing} label="Syncing reminders..." />
+          </div>
         </div>
 
         <Table>

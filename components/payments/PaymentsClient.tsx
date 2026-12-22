@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Table, Td, Th } from "@/components/ui/table";
+import { FetchingIndicator } from "@/components/ui/skeleton";
 
 export interface PaymentRow {
   id: string;
@@ -75,7 +76,7 @@ export function PaymentsClient({
   const debouncedSearch = useDebounce(search, 250);
   const [modalOpen, setModalOpen] = React.useState(Boolean(openNewByDefault));
 
-  const { data: payments = initialPayments } = usePaymentsQuery(
+  const { data: payments = initialPayments, isFetching } = usePaymentsQuery(
     debouncedSearch,
     initialPayments,
     debouncedSearch === ""
@@ -235,9 +236,12 @@ export function PaymentsClient({
               className="pl-9"
             />
           </div>
-          <p className="text-xs text-slate-500">
-            Showing {filtered.length} ledger entr{filtered.length === 1 ? "y" : "ies"}
-          </p>
+          <div className="flex items-center gap-2.5">
+            <FetchingIndicator isFetching={isFetching} label="Fetching payments..." />
+            <p className="text-xs text-slate-500">
+              Showing {filtered.length} ledger entr{filtered.length === 1 ? "y" : "ies"}
+            </p>
+          </div>
         </div>
 
         <Table>
