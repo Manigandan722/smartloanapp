@@ -16,6 +16,9 @@ export interface ILoan extends Document {
   loanNumber: string;
   customerId: mongoose.Types.ObjectId;
   principalPaise: number;
+  documentFeePaise: number;
+  depositAmountPaise: number;
+  netDisbursedPaise: number;
   ratePercent: number;
   ratePeriod: RatePeriod;
   collectionFrequency: CollectionFrequency;
@@ -62,6 +65,9 @@ const LoanSchema = new Schema<ILoan>(
       index: true,
     },
     principalPaise: { type: Number, required: true, min: 100 },
+    documentFeePaise: { type: Number, required: true, default: 0, min: 0 },
+    depositAmountPaise: { type: Number, required: true, default: 0, min: 0 },
+    netDisbursedPaise: { type: Number, default: 0, min: 0 },
     ratePercent: { type: Number, required: true, min: 0, max: 100 },
     ratePeriod: { type: String, enum: ["per_month", "per_year"], required: true },
     collectionFrequency: { type: String, enum: ["monthly", "yearly"], required: true },

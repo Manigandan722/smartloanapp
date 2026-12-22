@@ -48,6 +48,9 @@ interface LoanDetailProps {
       customerAddress: string;
       customerCode: string;
       principalPaise: number;
+      documentFeePaise?: number;
+      depositAmountPaise?: number;
+      netDisbursedPaise?: number;
       outstandingPrincipalPaise: number;
       totalPrincipalPaidPaise: number;
       totalInterestPaidPaise: number;
@@ -347,9 +350,24 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
             <p className="text-xl font-bold text-slate-900 mt-1">
               {formatINR(data.loan.principalPaise)}
             </p>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Issued {data.loan.startDate}
-            </p>
+            {((data.loan.documentFeePaise ?? 0) > 0 ||
+              (data.loan.depositAmountPaise ?? 0) > 0) ? (
+              <p className="text-[11px] text-emerald-700 font-medium mt-0.5">
+                Net Given:{" "}
+                {formatINR(
+                  data.loan.netDisbursedPaise ??
+                    data.loan.principalPaise -
+                      (data.loan.documentFeePaise ?? 0) -
+                      (data.loan.depositAmountPaise ?? 0)
+                )}{" "}
+                (Doc {formatINR(data.loan.documentFeePaise ?? 0)} + Dep{" "}
+                {formatINR(data.loan.depositAmountPaise ?? 0)})
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Issued {data.loan.startDate}
+              </p>
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -482,6 +500,25 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
               <span className="font-semibold text-slate-800">
                 {data.loan.earlySettlementRule.replace(/_/g, " ")} &middot;{" "}
                 {data.loan.gracePeriodDays}d grace
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400 block">Upfront Deductions</span>
+              <span className="font-semibold text-slate-800">
+                Doc Fee {formatINR(data.loan.documentFeePaise ?? 0)} &middot; Deposit{" "}
+                {formatINR(data.loan.depositAmountPaise ?? 0)}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400 block">Net Given to Customer</span>
+              <span className="font-semibold text-emerald-700">
+                {formatINR(
+                  data.loan.netDisbursedPaise ??
+                    data.loan.principalPaise -
+                      (data.loan.documentFeePaise ?? 0) -
+                      (data.loan.depositAmountPaise ?? 0)
+                )}{" "}
+                (Issued {data.loan.startDate})
               </span>
             </div>
           </CardContent>
@@ -998,6 +1035,8 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
           loanNumber: data.loan.loanNumber,
           customerName: data.loan.customerName,
           principalPaise: data.loan.principalPaise,
+          documentFeePaise: data.loan.documentFeePaise ?? 0,
+          depositAmountPaise: data.loan.depositAmountPaise ?? 0,
           outstandingPrincipalPaise: data.loan.outstandingPrincipalPaise,
           totalPrincipalPaidPaise: data.loan.totalPrincipalPaidPaise,
           totalInterestPaidPaise: data.loan.totalInterestPaidPaise,

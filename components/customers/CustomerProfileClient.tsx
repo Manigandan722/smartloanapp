@@ -45,6 +45,9 @@ interface ProfileData {
     id: string;
     loanNumber: string;
     principalPaise: number;
+    documentFeePaise?: number;
+    depositAmountPaise?: number;
+    netDisbursedPaise?: number;
     outstandingPrincipalPaise: number;
     totalPrincipalPaidPaise: number;
     totalInterestPaidPaise: number;
@@ -241,7 +244,20 @@ export function CustomerProfileClient({ data }: { data: ProfileData }) {
                   <Td className="font-mono text-xs font-semibold text-slate-900">
                     {l.loanNumber}
                   </Td>
-                  <Td className="tabular-nums">{formatINR(l.principalPaise)}</Td>
+                  <Td className="tabular-nums">
+                    <span>{formatINR(l.principalPaise)}</span>
+                    {((l.documentFeePaise ?? 0) > 0 || (l.depositAmountPaise ?? 0) > 0) && (
+                      <span className="block text-[10px] text-emerald-700 font-medium">
+                        Given:{" "}
+                        {formatINR(
+                          l.netDisbursedPaise ??
+                            l.principalPaise -
+                              (l.documentFeePaise ?? 0) -
+                              (l.depositAmountPaise ?? 0)
+                        )}
+                      </span>
+                    )}
+                  </Td>
                   <Td className="font-semibold tabular-nums text-slate-900">
                     {formatINR(l.outstandingPrincipalPaise)}
                   </Td>

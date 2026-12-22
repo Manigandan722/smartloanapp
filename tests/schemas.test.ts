@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createLoanSchema, modifyLoanSchema } from "@/schemas/loan";
 import { reversePaymentSchema } from "@/schemas/payment";
 import { customerSchema } from "@/schemas/customer";
+import { computeLoanDisbursement } from "@/lib/calculations/money";
 
 describe("Zod Validation Schemas", () => {
   it("rejects loan creation unless calculation convention is explicitly confirmed", () => {
@@ -176,5 +177,61 @@ describe("Zod Validation Schemas", () => {
       conventionConfirmed: true,
     });
     expect(validModify.success).toBe(true);
+  });
+
+  it("validates document fees and deposit deductions and computes net disbursed amount", () => {
+    const validWithFees = createLoanSchema.safeParse({
+      customerId: "cust123",
+      principalRupees: 10000,
+      documentFeeRupees: 500,
+      depositAmountRupees: 1000,
+      ratePercent: 2,
+      ratePeriod: "per_month",
+      collectionFrequency: "monthly",
+      interestMethod: "simple_reducing",
+      collectionType: "interest_only",
+      dayCountConvention: "30_360",
+      roundingMode: "nearest_rupee",
+      gracePeriodDays: 5,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: "fees_interest_principal",
+      earlySettlementRule: "pro_rata_days",
+      startDate: "2026-12-01",
+      conventionConfirmed: true,
+    });
+    expect(validWithFees.success).toBe(true);
+
+    const tooMuchDeducted = createLoanSchema.safeParse({
+      customerId: "cust123",
+      principalRupees: 10000,
+      documentFeeRupees: 4000,
+      depositAmountRupees: 6000,
+      ratePercent: 2,
+      ratePeriod: "per_month",
+      collectionFrequency: "monthly",
+      interestMethod: "simple_reducing",
+      collectionType: "interest_only",
+      dayCountConvention: "30_360",
+      roundingMode: "nearest_rupee",
+      gracePeriodDays: 5,
+      lateFeeEnabled: false,
+      lateFeeType: "none",
+      lateFeeValue: 0,
+      allocationOrder: "fees_interest_principal",
+      earlySettlementRule: "pro_rata_days",
+      startDate: "2026-12-01",
+      conventionConfirmed: true,
+    });
+    expect(tooMuchDeducted.success).toBe(false);
+
+    const disbursement = computeLoanDisbursement({
+      principalPaise: 1_000_000,
+      documentFeePaise: 50_000,
+      depositAmountPaise: 100_000,
+    });
+    expect(disbursement.totalDeductionsPaise).toBe(150_000);
+    expect(disbursement.netDisbursedPaise).toBe(850_000);
   });
 });

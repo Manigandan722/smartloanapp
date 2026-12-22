@@ -94,3 +94,26 @@ export function multiplyPaiseByRate(
   const rounded = rem * 2n >= denomBig ? raw + 1n : raw;
   return Number(rounded);
 }
+
+/**
+ * Computes net loan amount disbursed (given) to the customer after deducting
+ * upfront document fees and deposit amount from the sanctioned principal.
+ */
+export function computeLoanDisbursement(params: {
+  principalPaise: number;
+  documentFeePaise?: number;
+  depositAmountPaise?: number;
+}) {
+  const principalPaise = Math.max(0, Math.round(params.principalPaise || 0));
+  const documentFeePaise = Math.max(0, Math.round(params.documentFeePaise || 0));
+  const depositAmountPaise = Math.max(0, Math.round(params.depositAmountPaise || 0));
+  const totalDeductionsPaise = documentFeePaise + depositAmountPaise;
+  const netDisbursedPaise = Math.max(0, principalPaise - totalDeductionsPaise);
+  return {
+    principalPaise,
+    documentFeePaise,
+    depositAmountPaise,
+    totalDeductionsPaise,
+    netDisbursedPaise,
+  };
+}

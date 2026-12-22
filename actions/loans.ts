@@ -13,7 +13,7 @@ import {
   type CreateLoanInput,
   type ModifyLoanInput,
 } from "@/schemas/loan";
-import { rupeesToPaise } from "@/lib/calculations/money";
+import { computeLoanDisbursement, rupeesToPaise } from "@/lib/calculations/money";
 import {
   calculateAccruedInterestUpToDate,
   calculateMonthlyEmiPaise,
@@ -42,7 +42,7 @@ export async function listLoans(params?: { status?: string; search?: string }) {
 
   const loans = await Loan.find(filter)
     .select(
-      "loanNumber customerId principalPaise outstandingPrincipalPaise totalPrincipalPaidPaise totalInterestPaidPaise totalCreditsPaise ratePercent ratePeriod collectionFrequency interestMethod collectionType dayCountConvention roundingMode gracePeriodDays lateFeeEnabled lateFeeType lateFeeValue allocationOrder earlySettlementRule emiAmountPaise tenurePeriods notes startDate nextDueDate status"
+      "loanNumber customerId principalPaise documentFeePaise depositAmountPaise netDisbursedPaise outstandingPrincipalPaise totalPrincipalPaidPaise totalInterestPaidPaise totalCreditsPaise ratePercent ratePeriod collectionFrequency interestMethod collectionType dayCountConvention roundingMode gracePeriodDays lateFeeEnabled lateFeeType lateFeeValue allocationOrder earlySettlementRule emiAmountPaise tenurePeriods notes startDate nextDueDate status"
     )
     .sort({ createdAt: -1 })
     .lean();
@@ -92,6 +92,12 @@ export async function listLoans(params?: { status?: string; search?: string }) {
             })
           : 0;
 
+      const disbursement = computeLoanDisbursement({
+        principalPaise: l.principalPaise,
+        documentFeePaise: l.documentFeePaise ?? 0,
+        depositAmountPaise: l.depositAmountPaise ?? 0,
+      });
+
       return {
         id: String(l._id),
         loanNumber: l.loanNumber,
@@ -100,6 +106,12 @@ export async function listLoans(params?: { status?: string; search?: string }) {
         customerPhone: cust?.phone || "",
         customerCode: cust?.customerCode || "",
         principalPaise: l.principalPaise,
+        documentFeePaise: disbursement.documentFeePaise,
+        depositAmountPaise: disbursement.depositAmountPaise,
+        netDisbursedPaise:
+          l.netDisbursedPaise != null && l.netDisbursedPaise > 0
+            ? l.netDisbursedPaise
+            : disbursement.netDisbursedPaise,
         outstandingPrincipalPaise: l.outstandingPrincipalPaise,
         totalPrincipalPaidPaise: l.totalPrincipalPaidPaise,
         totalInterestPaidPaise: l.totalInterestPaidPaise,
@@ -155,6 +167,20 @@ export async function createLoan(input: CreateLoanInput) {
   const settings = await getBusinessSettings();
   const timeZone = settings.timezone || "Asia/Kolkata";
   const principalPaise = rupeesToPaise(parsed.data.principalRupees);
+  const documentFeePaise = rupeesToPaise(parsed.data.documentFeeRupees ?? 0);
+  const depositAmountPaise = rupeesToPaise(parsed.data.depositAmountRupees ?? 0);
+  const disbursement = computeLoanDisbursement({
+    principalPaise,
+    documentFeePaise,
+    depositAmountPaise,
+  });
+  if (disbursement.totalDeductionsPaise >= principalPaise) {
+    return {
+      ok: false as const,
+      error:
+        "Document fees + deposit amount must be less than the loan principal amount",
+    };
+  }
   const startUTC = parseBusinessDateUTC(parsed.data.startDate, timeZone);
   const monthsStep = parsed.data.collectionFrequency === "monthly" ? 1 : 12;
   const nextDueDate = addMonthsUTC(startUTC, monthsStep);
@@ -216,6 +242,9 @@ export async function createLoan(input: CreateLoanInput) {
           loanNumber,
           customerId: customer._id,
           principalPaise,
+          documentFeePaise: disbursement.documentFeePaise,
+          depositAmountPaise: disbursement.depositAmountPaise,
+          netDisbursedPaise: disbursement.netDisbursedPaise,
           ratePercent: parsed.data.ratePercent,
           ratePeriod: parsed.data.ratePeriod,
           collectionFrequency: parsed.data.collectionFrequency,
@@ -336,12 +365,19 @@ export async function createLoan(input: CreateLoanInput) {
       entityType: "loan",
       entityId: String(loan._id),
       summary: `Issued loan ${loan.loanNumber} to ${customer.name} for ₹${parsed.data.principalRupees} at ${parsed.data.ratePercent}% ${parsed.data.ratePeriod === "per_month" ? "per month" : "per year"}${
+        disbursement.totalDeductionsPaise > 0
+          ? ` (doc fee ₹${(disbursement.documentFeePaise / 100).toFixed(2)}, deposit ₹${(disbursement.depositAmountPaise / 100).toFixed(2)}, net given ₹${(disbursement.netDisbursedPaise / 100).toFixed(2)})`
+          : ""
+      }${
         totalAlreadyPaidPaise > 0
           ? ` (reduced by already paid ₹${(totalAlreadyPaidPaise / 100).toFixed(2)})`
           : ""
       }`,
       metadata: {
         principalPaise,
+        documentFeePaise: disbursement.documentFeePaise,
+        depositAmountPaise: disbursement.depositAmountPaise,
+        netDisbursedPaise: disbursement.netDisbursedPaise,
         alreadyPaidPrincipalPaise,
         alreadyPaidInterestPaise,
         outstandingPrincipalPaise: loan.outstandingPrincipalPaise,
@@ -404,6 +440,18 @@ export async function modifyLoan(input: ModifyLoanInput) {
       }));
 
       const newPrincipalPaise = rupeesToPaise(parsed.data.principalRupees);
+      const newDocumentFeePaise = rupeesToPaise(parsed.data.documentFeeRupees ?? 0);
+      const newDepositAmountPaise = rupeesToPaise(parsed.data.depositAmountRupees ?? 0);
+      const newDisbursement = computeLoanDisbursement({
+        principalPaise: newPrincipalPaise,
+        documentFeePaise: newDocumentFeePaise,
+        depositAmountPaise: newDepositAmountPaise,
+      });
+      if (newDisbursement.totalDeductionsPaise >= newPrincipalPaise) {
+        throw new Error(
+          "Document fees + deposit amount must be less than the loan principal amount"
+        );
+      }
       const additionalPaidPrincipalPaise = rupeesToPaise(
         parsed.data.additionalPaidPrincipalRupees ?? 0
       );
@@ -461,6 +509,15 @@ export async function modifyLoan(input: ModifyLoanInput) {
 
       const previousSnapshot = {
         principalPaise: loan.principalPaise,
+        documentFeePaise: loan.documentFeePaise ?? 0,
+        depositAmountPaise: loan.depositAmountPaise ?? 0,
+        netDisbursedPaise:
+          loan.netDisbursedPaise ??
+          computeLoanDisbursement({
+            principalPaise: loan.principalPaise,
+            documentFeePaise: loan.documentFeePaise ?? 0,
+            depositAmountPaise: loan.depositAmountPaise ?? 0,
+          }).netDisbursedPaise,
         outstandingPrincipalPaise: loan.outstandingPrincipalPaise,
         ratePercent: loan.ratePercent,
         ratePeriod: loan.ratePeriod,
@@ -527,6 +584,9 @@ export async function modifyLoan(input: ModifyLoanInput) {
       }
 
       loan.principalPaise = newPrincipalPaise;
+      loan.documentFeePaise = newDisbursement.documentFeePaise;
+      loan.depositAmountPaise = newDisbursement.depositAmountPaise;
+      loan.netDisbursedPaise = newDisbursement.netDisbursedPaise;
       loan.ratePercent = parsed.data.ratePercent;
       loan.ratePeriod = parsed.data.ratePeriod;
       loan.collectionFrequency = parsed.data.collectionFrequency;
@@ -596,6 +656,9 @@ export async function modifyLoan(input: ModifyLoanInput) {
           previous: previousSnapshot,
           next: {
             principalPaise: loan.principalPaise,
+            documentFeePaise: loan.documentFeePaise,
+            depositAmountPaise: loan.depositAmountPaise,
+            netDisbursedPaise: loan.netDisbursedPaise,
             outstandingPrincipalPaise: loan.outstandingPrincipalPaise,
             ratePercent: loan.ratePercent,
             ratePeriod: loan.ratePeriod,
@@ -715,6 +778,12 @@ export async function getLoanDetail(loanId: string, settlementAsOfDate?: string)
       .map((p) => String(p.reversedPaymentId))
   );
 
+  const loanDisbursement = computeLoanDisbursement({
+    principalPaise: loan.principalPaise,
+    documentFeePaise: loan.documentFeePaise ?? 0,
+    depositAmountPaise: loan.depositAmountPaise ?? 0,
+  });
+
   return {
     business: {
       businessName: settings.businessName,
@@ -732,6 +801,12 @@ export async function getLoanDetail(loanId: string, settlementAsOfDate?: string)
       customerAddress: customer?.address || "",
       customerCode: customer?.customerCode || "",
       principalPaise: loan.principalPaise,
+      documentFeePaise: loanDisbursement.documentFeePaise,
+      depositAmountPaise: loanDisbursement.depositAmountPaise,
+      netDisbursedPaise:
+        loan.netDisbursedPaise != null && loan.netDisbursedPaise > 0
+          ? loan.netDisbursedPaise
+          : loanDisbursement.netDisbursedPaise,
       outstandingPrincipalPaise: Math.max(
         0,
         loan.principalPaise - overpaymentSummary.totalPrincipalPaidPaise

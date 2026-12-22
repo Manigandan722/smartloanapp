@@ -5,6 +5,14 @@ const baseLoanTermsObject = z.object({
     .number()
     .positive("Principal amount must be greater than ₹0")
     .max(1_000_000_000, "Principal exceeds maximum allowed limit"),
+  documentFeeRupees: z.coerce
+    .number()
+    .min(0, "Document fees cannot be negative")
+    .default(0),
+  depositAmountRupees: z.coerce
+    .number()
+    .min(0, "Deposit amount cannot be negative")
+    .default(0),
   ratePercent: z.coerce
     .number()
     .min(0, "Interest rate cannot be negative")
@@ -81,6 +89,14 @@ function validateLoanTermsRefinements(
       code: z.ZodIssueCode.custom,
       path: ["collectionFrequency"],
       message: "EMI loans must use Monthly collection frequency",
+    });
+  }
+  if ((data.documentFeeRupees ?? 0) + (data.depositAmountRupees ?? 0) >= data.principalRupees) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["depositAmountRupees"],
+      message:
+        "Document fees + deposit amount must be less than loan principal so net disbursed amount is positive",
     });
   }
 }

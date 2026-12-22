@@ -10,6 +10,7 @@ import { getNextSequence } from "@/models/Counter";
 import { customerSchema, type CustomerInput } from "@/schemas/customer";
 import { recordAuditLog } from "@/lib/audit";
 import { getBusinessSettings } from "@/lib/settings-helper";
+import { computeLoanDisbursement } from "@/lib/calculations/money";
 import { calculateAccruedInterestUpToDate, summarizeLedger } from "@/lib/calculations/interest";
 import { toBusinessDateKey } from "@/lib/timezone";
 
@@ -168,10 +169,22 @@ export async function getCustomerProfile(customerId: string) {
     totalInterestPaidPaise += ledger.totalInterestPaidPaise;
     totalUnpaidInterestPaise += unpaidInterestPaise;
 
+    const disbursement = computeLoanDisbursement({
+      principalPaise: l.principalPaise,
+      documentFeePaise: l.documentFeePaise ?? 0,
+      depositAmountPaise: l.depositAmountPaise ?? 0,
+    });
+
     return {
       id: String(l._id),
       loanNumber: l.loanNumber,
       principalPaise: l.principalPaise,
+      documentFeePaise: disbursement.documentFeePaise,
+      depositAmountPaise: disbursement.depositAmountPaise,
+      netDisbursedPaise:
+        l.netDisbursedPaise != null && l.netDisbursedPaise > 0
+          ? l.netDisbursedPaise
+          : disbursement.netDisbursedPaise,
       outstandingPrincipalPaise: l.outstandingPrincipalPaise,
       totalPrincipalPaidPaise: ledger.totalPrincipalPaidPaise,
       totalInterestPaidPaise: ledger.totalInterestPaidPaise,

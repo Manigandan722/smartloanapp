@@ -13,7 +13,7 @@ import {
   useLoansQuery,
 } from "@/hooks/useLoanManagerQueries";
 import { useDebounce } from "@/hooks/useDebounce";
-import { formatINR, rupeesToPaise } from "@/lib/calculations/money";
+import { computeLoanDisbursement, formatINR, rupeesToPaise } from "@/lib/calculations/money";
 import {
   calculateEmiSummary,
   calculatePeriodInterestPaise,
@@ -35,6 +35,9 @@ export interface LoanRow {
   customerPhone: string;
   customerCode: string;
   principalPaise: number;
+  documentFeePaise?: number;
+  depositAmountPaise?: number;
+  netDisbursedPaise?: number;
   outstandingPrincipalPaise: number;
   totalPrincipalPaidPaise: number;
   totalInterestPaidPaise: number;
@@ -122,6 +125,8 @@ export function LoansClient({
     defaultValues: {
       customerId: preselectedCustomerId || "",
       principalRupees: 100000,
+      documentFeeRupees: 0,
+      depositAmountRupees: 0,
       ratePercent: 2,
       ratePeriod: defaults.defaultRatePeriod,
       collectionFrequency:
@@ -252,11 +257,23 @@ export function LoansClient({
     todayKey,
   ]);
 
+  const liveDisbursement = React.useMemo(
+    () =>
+      computeLoanDisbursement({
+        principalPaise: rupeesToPaise(Number(watched.principalRupees) || 0),
+        documentFeePaise: rupeesToPaise(Number(watched.documentFeeRupees) || 0),
+        depositAmountPaise: rupeesToPaise(Number(watched.depositAmountRupees) || 0),
+      }),
+    [watched.principalRupees, watched.documentFeeRupees, watched.depositAmountRupees]
+  );
+
   const openModal = React.useCallback(() => {
     setServerError("");
     reset({
       customerId: preselectedCustomerId || "",
       principalRupees: 100000,
+      documentFeeRupees: 0,
+      depositAmountRupees: 0,
       ratePercent: 2,
       ratePeriod: defaults.defaultRatePeriod,
       collectionFrequency:
@@ -296,6 +313,8 @@ export function LoansClient({
       loanNumber: l.loanNumber,
       customerName: l.customerName,
       principalPaise: l.principalPaise,
+      documentFeePaise: l.documentFeePaise ?? 0,
+      depositAmountPaise: l.depositAmountPaise ?? 0,
       outstandingPrincipalPaise: l.outstandingPrincipalPaise,
       totalPrincipalPaidPaise: l.totalPrincipalPaidPaise,
       totalInterestPaidPaise: l.totalInterestPaidPaise,
@@ -430,7 +449,20 @@ export function LoansClient({
                     </Link>
                     <p className="text-xs text-slate-400">{l.customerPhone}</p>
                   </Td>
-                  <Td className="tabular-nums">{formatINR(l.principalPaise)}</Td>
+                  <Td className="tabular-nums">
+                    <span>{formatINR(l.principalPaise)}</span>
+                    {((l.documentFeePaise ?? 0) > 0 || (l.depositAmountPaise ?? 0) > 0) && (
+                      <span className="block text-[10px] text-emerald-700 font-medium">
+                        Given:{" "}
+                        {formatINR(
+                          l.netDisbursedPaise ??
+                            l.principalPaise -
+                              (l.documentFeePaise ?? 0) -
+                              (l.depositAmountPaise ?? 0)
+                        )}
+                      </span>
+                    )}
+                  </Td>
                   <Td className="font-semibold tabular-nums text-slate-900">
                     {formatINR(l.outstandingPrincipalPaise)}
                   </Td>
@@ -552,6 +584,58 @@ export function LoansClient({
               {errors.principalRupees && (
                 <p className="mt-1 text-xs text-red-600">{errors.principalRupees.message}</p>
               )}
+            </div>
+          </div>
+
+          {/* Document Fees & Deposit Deduction -> Net Given to Customer */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-950">
+                Upfront Deductions (Document Fees &amp; Deposit)
+              </span>
+              <span className="text-xs font-bold text-emerald-800">
+                Net Given to Customer: {formatINR(liveDisbursement.netDisbursedPaise)}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <Label htmlFor="loan-doc-fee">Document Fees (₹)</Label>
+                <Input
+                  id="loan-doc-fee"
+                  type="number"
+                  step="1"
+                  min={0}
+                  {...register("documentFeeRupees")}
+                />
+                {errors.documentFeeRupees && (
+                  <p className="mt-1 text-xs text-red-600">
+                    {errors.documentFeeRupees.message}
+                  </p>
+                )}
+              </div>
+              <div>
+                <Label htmlFor="loan-deposit">Deposit Amount (₹)</Label>
+                <Input
+                  id="loan-deposit"
+                  type="number"
+                  step="1"
+                  min={0}
+                  {...register("depositAmountRupees")}
+                />
+                {errors.depositAmountRupees && (
+                  <p className="mt-1 text-xs text-red-600">
+                    {errors.depositAmountRupees.message}
+                  </p>
+                )}
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs">
+                <span className="text-slate-500 block">
+                  Principal &minus; Fees &minus; Deposit
+                </span>
+                <span className="font-bold text-emerald-800 text-sm">
+                  {formatINR(liveDisbursement.netDisbursedPaise)} Given
+                </span>
+              </div>
             </div>
           </div>
 

@@ -7,7 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Calculator, ShieldCheck, Wallet } from "lucide-react";
 import { modifyLoanSchema, type ModifyLoanInput } from "@/schemas/loan";
 import { useModifyLoanMutation } from "@/hooks/useLoanManagerQueries";
-import { formatINR, rupeesToPaise } from "@/lib/calculations/money";
+import { computeLoanDisbursement, formatINR, rupeesToPaise } from "@/lib/calculations/money";
 import {
   calculateEmiSummary,
   calculatePeriodInterestPaise,
@@ -22,6 +22,8 @@ export interface EditableLoanData {
   loanNumber: string;
   customerName: string;
   principalPaise: number;
+  documentFeePaise?: number;
+  depositAmountPaise?: number;
   outstandingPrincipalPaise: number;
   totalPrincipalPaidPaise: number;
   totalInterestPaidPaise: number;
@@ -75,6 +77,8 @@ export function ModifyLoanModal({
     reset({
       loanId: loan.id,
       principalRupees: loan.principalPaise / 100,
+      documentFeeRupees: (loan.documentFeePaise ?? 0) / 100,
+      depositAmountRupees: (loan.depositAmountPaise ?? 0) / 100,
       ratePercent: loan.ratePercent,
       ratePeriod: loan.ratePeriod,
       collectionFrequency: loan.collectionFrequency,
@@ -113,12 +117,20 @@ export function ModifyLoanModal({
     if (!loan) {
       return {
         newRemainingPrincipalPaise: 0,
+        netDisbursedPaise: 0,
         periodValuePaise: 0,
         firstDueDate: "—",
       };
     }
     try {
       const newPrincipalPaise = rupeesToPaise(Number(watched.principalRupees) || 0);
+      const docFeePaise = rupeesToPaise(Number(watched.documentFeeRupees) || 0);
+      const depPaise = rupeesToPaise(Number(watched.depositAmountRupees) || 0);
+      const netDisbursedPaise = computeLoanDisbursement({
+        principalPaise: newPrincipalPaise,
+        documentFeePaise: docFeePaise,
+        depositAmountPaise: depPaise,
+      }).netDisbursedPaise;
       const addPrinPaidPaise = rupeesToPaise(
         Number(watched.additionalPaidPrincipalRupees) || 0
       );
@@ -168,12 +180,18 @@ export function ModifyLoanModal({
 
       return {
         newRemainingPrincipalPaise,
+        netDisbursedPaise,
         periodValuePaise,
         firstDueDate: formatUTCDateKey(firstDue),
       };
     } catch {
       return {
         newRemainingPrincipalPaise: loan.outstandingPrincipalPaise,
+        netDisbursedPaise: computeLoanDisbursement({
+          principalPaise: loan.principalPaise,
+          documentFeePaise: loan.documentFeePaise ?? 0,
+          depositAmountPaise: loan.depositAmountPaise ?? 0,
+        }).netDisbursedPaise,
         periodValuePaise: 0,
         firstDueDate: "—",
       };
@@ -186,6 +204,8 @@ export function ModifyLoanModal({
     watched.allocationOrder,
     watched.collectionFrequency,
     watched.dayCountConvention,
+    watched.depositAmountRupees,
+    watched.documentFeeRupees,
     watched.earlySettlementRule,
     watched.gracePeriodDays,
     watched.interestMethod,
@@ -287,6 +307,42 @@ export function ModifyLoanModal({
               <option value="per_month">Per Month (% / month)</option>
               <option value="per_year">Per Year (% / annum)</option>
             </Select>
+          </div>
+        </div>
+
+        {/* Document Fees & Deposit Amount Deduction */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 items-end">
+          <div>
+            <Label htmlFor="mod-doc-fee">Document Fees (₹)</Label>
+            <Input
+              id="mod-doc-fee"
+              type="number"
+              step="1"
+              min={0}
+              {...register("documentFeeRupees")}
+            />
+            {errors.documentFeeRupees && (
+              <p className="mt-1 text-xs text-red-600">{errors.documentFeeRupees.message}</p>
+            )}
+          </div>
+          <div>
+            <Label htmlFor="mod-deposit">Deposit Amount (₹)</Label>
+            <Input
+              id="mod-deposit"
+              type="number"
+              step="1"
+              min={0}
+              {...register("depositAmountRupees")}
+            />
+            {errors.depositAmountRupees && (
+              <p className="mt-1 text-xs text-red-600">{errors.depositAmountRupees.message}</p>
+            )}
+          </div>
+          <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs">
+            <span className="text-slate-500 block">Net Given to Customer</span>
+            <span className="font-bold text-emerald-800">
+              {formatINR(preview.netDisbursedPaise)}
+            </span>
           </div>
         </div>
 
