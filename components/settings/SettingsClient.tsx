@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Table, Td, Th } from "@/components/ui/table";
+import { formatBusinessDateTime } from "@/lib/timezone";
 
 interface SettingsPayload {
   settings: {
@@ -381,7 +382,7 @@ export function SettingsClient({ data }: { data: SettingsPayload }) {
         <Table>
           <thead>
             <tr>
-              <Th>Timestamp</Th>
+              <Th>Timestamp (IST)</Th>
               <Th>Actor</Th>
               <Th>Action</Th>
               <Th>Entity</Th>
@@ -399,7 +400,7 @@ export function SettingsClient({ data }: { data: SettingsPayload }) {
               data.auditLogs.map((log) => (
                 <tr key={log.id}>
                   <Td className="text-xs whitespace-nowrap text-slate-500">
-                    {log.createdAt.slice(0, 19).replace("T", " ")}
+                    {formatBusinessDateTime(log.createdAt, "Asia/Kolkata")} IST
                   </Td>
                   <Td className="text-xs font-medium text-slate-800">{log.actorName}</Td>
                   <Td>

@@ -4,6 +4,7 @@ import { reversePaymentSchema } from "@/schemas/payment";
 import { customerSchema } from "@/schemas/customer";
 import { walletAdjustmentSchema } from "@/schemas/wallet";
 import { computeLoanDisbursement } from "@/lib/calculations/money";
+import { formatBusinessDateTime } from "@/lib/timezone";
 
 describe("Zod Validation Schemas", () => {
   it("rejects loan creation unless calculation convention is explicitly confirmed", () => {
@@ -254,5 +255,10 @@ describe("Zod Validation Schemas", () => {
         method: "cash",
       }).success
     ).toBe(false);
+  });
+
+  it("formats UTC audit timestamps in India Standard Time (Asia/Kolkata)", () => {
+    const formatted = formatBusinessDateTime("2026-12-22T14:08:06.000Z", "Asia/Kolkata");
+    expect(formatted).toBe("22 Dec 2026, 07:38:06 PM");
   });
 });
