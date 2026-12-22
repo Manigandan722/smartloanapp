@@ -6,6 +6,7 @@ import { Customer } from "@/models/Customer";
 import { Loan } from "@/models/Loan";
 import { Payment } from "@/models/Payment";
 import { getBusinessSettings } from "@/lib/settings-helper";
+import { getWalletSummaryStats } from "@/lib/wallet-helper";
 import {
   calculateAccruedInterestUpToDate,
   generateInterestSchedule,
@@ -49,6 +50,7 @@ export async function getDashboardData(
     interestAgg,
     monthlyAgg,
     recentPaymentDocs,
+    walletStats,
   ] = await Promise.all([
     Customer.countDocuments({}),
     Loan.aggregate<{
@@ -102,6 +104,7 @@ export async function getDashboardData(
       .sort({ paymentDate: -1, createdAt: -1 })
       .limit(6)
       .lean(),
+    getWalletSummaryStats(),
   ]);
 
   const activeLoanIds = activeLoans.map((l) => l._id);
@@ -287,6 +290,9 @@ export async function getDashboardData(
       interestCollectedPeriodPaise,
       pendingDuePaise,
       pendingDueCustomerCount: pendingDueCustomerIds.size,
+      walletBalancePaise: walletStats.balancePaise,
+      walletTotalDepositedPaise: walletStats.totalCapitalDepositedPaise,
+      walletTotalRepaidInPaise: walletStats.totalRepaymentsInPaise,
     },
     loanStatusDistribution: [
       { name: "Active", value: activeCount, color: "#16A34A" },

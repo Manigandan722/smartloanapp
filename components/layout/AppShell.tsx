@@ -19,12 +19,14 @@ import {
   X,
   Sprout,
   Loader2,
+  Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { SessionUser } from "@/types";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/wallet", label: "Wallet / Cash", icon: Wallet },
   { href: "/customers", label: "Customers", icon: Users },
   { href: "/loans", label: "Loans", icon: Landmark },
   { href: "/payments", label: "Payments", icon: ReceiptIndianRupee },

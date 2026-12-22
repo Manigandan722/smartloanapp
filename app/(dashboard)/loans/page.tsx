@@ -1,6 +1,7 @@
 import { listLoans } from "@/actions/loans";
 import { listCustomers } from "@/actions/customers";
 import { getBusinessSettings } from "@/lib/settings-helper";
+import { getWalletBalancePaise } from "@/lib/wallet-helper";
 import { toBusinessDateKey } from "@/lib/timezone";
 import { LoansClient } from "@/components/loans/LoansClient";
 
@@ -12,10 +13,11 @@ export default async function LoansPage({
   searchParams: Promise<{ new?: string; customerId?: string }>;
 }) {
   const sp = await searchParams;
-  const [loans, customers, settings] = await Promise.all([
+  const [loans, customers, settings, walletBalancePaise] = await Promise.all([
     listLoans(),
     listCustomers(),
     getBusinessSettings(),
+    getWalletBalancePaise(),
   ]);
 
   const timeZone = settings.timezone || "Asia/Kolkata";
@@ -41,6 +43,7 @@ export default async function LoansPage({
         defaultEarlySettlementRule: settings.defaultEarlySettlementRule,
       }}
       todayKey={todayKey}
+      initialWalletBalancePaise={walletBalancePaise}
       openNewByDefault={sp.new === "1"}
       preselectedCustomerId={sp.customerId}
     />

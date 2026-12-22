@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createLoanSchema, modifyLoanSchema } from "@/schemas/loan";
 import { reversePaymentSchema } from "@/schemas/payment";
 import { customerSchema } from "@/schemas/customer";
+import { walletAdjustmentSchema } from "@/schemas/wallet";
 import { computeLoanDisbursement } from "@/lib/calculations/money";
 
 describe("Zod Validation Schemas", () => {
@@ -233,5 +234,25 @@ describe("Zod Validation Schemas", () => {
     });
     expect(disbursement.totalDeductionsPaise).toBe(150_000);
     expect(disbursement.netDisbursedPaise).toBe(850_000);
+  });
+
+  it("validates wallet deposit and withdrawal schema rules", () => {
+    expect(
+      walletAdjustmentSchema.safeParse({
+        action: "capital_deposit",
+        amountRupees: 100000,
+        transactionDate: "2026-12-22",
+        method: "cash",
+      }).success
+    ).toBe(true);
+
+    expect(
+      walletAdjustmentSchema.safeParse({
+        action: "capital_withdrawal",
+        amountRupees: 0,
+        transactionDate: "2026-12-22",
+        method: "cash",
+      }).success
+    ).toBe(false);
   });
 });

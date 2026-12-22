@@ -27,6 +27,7 @@ import {
 import { parseBusinessDateUTC, toBusinessDateKey } from "@/lib/timezone";
 import { getBusinessSettings } from "@/lib/settings-helper";
 import { recordAuditLog } from "@/lib/audit";
+import { postWalletEntry } from "@/lib/wallet-helper";
 
 export async function listPayments(search?: string) {
   await requireAuth();
@@ -367,6 +368,22 @@ export async function recordPayment(input: RecordPaymentInput) {
         );
       }
 
+      if (entryKind === "payment") {
+        await postWalletEntry({
+          actor,
+          entryType: "loan_repayment",
+          signedAmountPaise: amountPaise,
+          transactionDate: paymentDateUTC,
+          method: parsed.data.method,
+          reference: receiptNumber,
+          notes: `${parsed.data.paymentType.toUpperCase()} collected from ${customer.name} (${loan.loanNumber})`,
+          loanId: loan._id,
+          paymentId: newPayment._id,
+          customerId: customer._id,
+          session,
+        });
+      }
+
       await recordAuditLog({
         actor,
         action: isSettled ? "LOAN_SETTLED" : "PAYMENT_RECORDED",
@@ -397,6 +414,7 @@ export async function recordPayment(input: RecordPaymentInput) {
     revalidatePath(`/loans/${result.loanId}`);
     revalidatePath(`/customers/${result.customerId}`);
     revalidatePath("/dashboard");
+    revalidatePath("/wallet");
     revalidatePath("/reminders");
     revalidatePath("/reports");
     return { ok: true as const, ...result };
@@ -529,6 +547,23 @@ export async function reversePayment(input: ReversePaymentInput) {
       }
       await loan.save({ session: session ?? undefined });
 
+      if (original.entryKind === "payment") {
+        await postWalletEntry({
+          actor,
+          entryType: "repayment_reversal",
+          signedAmountPaise: -original.amountPaise,
+          transactionDate: reversalDateUTC,
+          method: original.method,
+          reference: receiptNumber,
+          notes: `Reversal of ${original.receiptNumber} (${loan.loanNumber}): ${parsed.data.reason}`,
+          loanId: loan._id,
+          paymentId: reversalDoc._id,
+          customerId: original.customerId,
+          enforceSufficientFunds: false,
+          session,
+        });
+      }
+
       await recordAuditLog({
         actor,
         action: "PAYMENT_REVERSED",
@@ -556,6 +591,7 @@ export async function reversePayment(input: ReversePaymentInput) {
     revalidatePath(`/loans/${result.loanId}`);
     revalidatePath(`/customers/${result.customerId}`);
     revalidatePath("/dashboard");
+    revalidatePath("/wallet");
     revalidatePath("/reports");
     return { ok: true as const, ...result };
   } catch (err) {

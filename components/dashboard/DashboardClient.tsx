@@ -11,6 +11,7 @@ import {
   ArrowRight,
   Plus,
   ReceiptIndianRupee,
+  Wallet,
 } from "lucide-react";
 import { useDashboardQuery } from "@/hooks/useLoanManagerQueries";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,6 +41,9 @@ export interface DashboardData {
     interestCollectedPeriodPaise: number;
     pendingDuePaise: number;
     pendingDueCustomerCount: number;
+    walletBalancePaise?: number;
+    walletTotalDepositedPaise?: number;
+    walletTotalRepaidInPaise?: number;
   };
   loanStatusDistribution: Array<{ name: string; value: number; color: string }>;
   monthlySeries: Array<{
@@ -148,6 +152,48 @@ export function DashboardClient({
           </Link>
         </div>
       </div>
+
+      {/* Wallet / Cash Drawer Strip */}
+      <Card className="border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-emerald-50/40">
+        <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-4">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#064E3B] text-white">
+              <Wallet className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-emerald-900">
+                Available Cash in Wallet / Drawer (Lending Limit)
+              </p>
+              <div className="flex flex-wrap items-baseline gap-3 mt-0.5">
+                <span className="text-2xl font-bold text-emerald-950 tabular-nums">
+                  {formatINR(data.kpis.walletBalancePaise ?? 0)}
+                </span>
+                <span className="text-xs text-slate-600">
+                  Deposited: <strong>{formatINR(data.kpis.walletTotalDepositedPaise ?? 0)}</strong>
+                  {" · "}
+                  Repayments + Interest In:{" "}
+                  <strong className="text-emerald-700">
+                    +{formatINR(data.kpis.walletTotalRepaidInPaise ?? 0)}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link href="/wallet">
+              <Button variant="outline" size="sm">
+                Wallet Ledger
+              </Button>
+            </Link>
+            <Link href="/wallet?deposit=1">
+              <Button size="sm">
+                <Plus className="h-4 w-4" />
+                Add Cash
+              </Button>
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

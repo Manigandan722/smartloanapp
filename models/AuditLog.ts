@@ -5,7 +5,7 @@ export interface IAuditLog extends Document {
   actorName: string;
   actorEmail: string;
   action: string;
-  entityType: "user" | "customer" | "loan" | "payment" | "reminder" | "settings";
+  entityType: "user" | "customer" | "loan" | "payment" | "reminder" | "settings" | "wallet";
   entityId: string;
   summary: string;
   metadata?: Record<string, unknown>;
@@ -20,7 +20,7 @@ const AuditLogSchema = new Schema<IAuditLog>(
     action: { type: String, required: true, index: true },
     entityType: {
       type: String,
-      enum: ["user", "customer", "loan", "payment", "reminder", "settings"],
+      enum: ["user", "customer", "loan", "payment", "reminder", "settings", "wallet"],
       required: true,
       index: true,
     },

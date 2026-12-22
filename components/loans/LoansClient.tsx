@@ -11,6 +11,7 @@ import { createLoanSchema, type CreateLoanInput } from "@/schemas/loan";
 import {
   useCreateLoanMutation,
   useLoansQuery,
+  useWalletQuery,
 } from "@/hooks/useLoanManagerQueries";
 import { useDebounce } from "@/hooks/useDebounce";
 import { computeLoanDisbursement, formatINR, rupeesToPaise } from "@/lib/calculations/money";
@@ -87,6 +88,7 @@ export function LoansClient({
   customers,
   defaults,
   todayKey,
+  initialWalletBalancePaise = 0,
   openNewByDefault,
   preselectedCustomerId,
 }: {
@@ -94,6 +96,7 @@ export function LoansClient({
   customers: CustomerOption[];
   defaults: DefaultLoanSettings;
   todayKey: string;
+  initialWalletBalancePaise?: number;
   openNewByDefault?: boolean;
   preselectedCustomerId?: string;
 }) {
@@ -111,6 +114,9 @@ export function LoansClient({
     initialLoans,
     statusFilter === "all" && debouncedSearch === ""
   );
+  const { data: walletData } = useWalletQuery("all", "");
+  const availableWalletPaise =
+    walletData?.summary.balancePaise ?? initialWalletBalancePaise;
   const createLoanMutation = useCreateLoanMutation();
 
   const {
@@ -374,10 +380,18 @@ export function LoansClient({
             Issue loans with explicit interest rate periods, collection schedules, and calculation rules
           </p>
         </div>
-        <Button onClick={openModal}>
-          <Plus className="h-4 w-4" />
-          Add Loan
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link href="/wallet?deposit=1">
+            <Button variant="outline">
+              <Wallet className="h-4 w-4 text-emerald-700" />
+              Wallet: {formatINR(availableWalletPaise)}
+            </Button>
+          </Link>
+          <Button onClick={openModal}>
+            <Plus className="h-4 w-4" />
+            Add Loan
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -551,6 +565,43 @@ export function LoansClient({
         maxWidthClass="max-w-3xl"
       >
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+          {/* Live Wallet / Cash Drawer Check */}
+          <div
+            className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+              liveDisbursement.netDisbursedPaise > availableWalletPaise
+                ? "border-red-300 bg-red-50 text-red-900"
+                : "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              <Wallet className="h-4 w-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">
+                  Available Wallet / Drawer Cash: {formatINR(availableWalletPaise)}
+                </p>
+                {liveDisbursement.netDisbursedPaise > availableWalletPaise ? (
+                  <p className="text-red-700 mt-0.5">
+                    Insufficient wallet balance! You need{" "}
+                    <strong>{formatINR(liveDisbursement.netDisbursedPaise)}</strong> to give this loan, so you cannot exceed{" "}
+                    <strong>{formatINR(availableWalletPaise)}</strong>.
+                  </p>
+                ) : (
+                  <p className="text-emerald-800 mt-0.5">
+                    Remaining in wallet after disbursement:{" "}
+                    <strong>
+                      {formatINR(availableWalletPaise - liveDisbursement.netDisbursedPaise)}
+                    </strong>
+                  </p>
+                )}
+              </div>
+            </div>
+            <Link href="/wallet?deposit=1" className="shrink-0">
+              <Button type="button" variant="outline" size="sm">
+                + Add Cash to Wallet
+              </Button>
+            </Link>
+          </div>
+
           {serverError && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
               {serverError}
@@ -1061,7 +1112,12 @@ export function LoansClient({
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
+            <Button
+              type="submit"
+              disabled={
+                isSubmitting || liveDisbursement.netDisbursedPaise > availableWalletPaise
+              }
+            >
               {isSubmitting ? "Saving Loan..." : "Save Loan"}
             </Button>
           </div>

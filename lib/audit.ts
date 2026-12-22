@@ -5,7 +5,7 @@ import type { SessionUser } from "@/types";
 export async function recordAuditLog(params: {
   actor: SessionUser;
   action: string;
-  entityType: "user" | "customer" | "loan" | "payment" | "reminder" | "settings";
+  entityType: "user" | "customer" | "loan" | "payment" | "reminder" | "settings" | "wallet";
   entityId: string;
   summary: string;
   metadata?: Record<string, unknown>;

@@ -14,6 +14,7 @@ import {
   reconcileLoanAction,
 } from "@/actions/loans";
 import { recordPayment, reversePayment } from "@/actions/payments";
+import { recordWalletAdjustment } from "@/actions/wallet";
 import {
   runReminderSyncAction,
   updateReminderStatusAction,
@@ -24,12 +25,14 @@ import type { CreateLoanInput, ModifyLoanInput } from "@/schemas/loan";
 import type { RecordPaymentInput, ReversePaymentInput } from "@/schemas/payment";
 import type { UpdateReminderStatusInput } from "@/schemas/reminder";
 import type { SettingsInput } from "@/schemas/settings";
+import type { WalletAdjustmentInput } from "@/schemas/wallet";
 import type { DashboardData } from "@/components/dashboard/DashboardClient";
 import type { CustomerRow } from "@/components/customers/CustomersClient";
 import type { LoanRow } from "@/components/loans/LoansClient";
 import type { PaymentRow } from "@/components/payments/PaymentsClient";
 import type { ReminderRow } from "@/components/reminders/RemindersClient";
 import type { ReportPayload } from "@/components/reports/ReportsClient";
+import type { WalletPayload } from "@/components/wallet/WalletClient";
 import type { SettlementQuote } from "@/types";
 
 export const queryKeys = {
@@ -40,6 +43,7 @@ export const queryKeys = {
     ["settlementQuote", loanId, asOfDate] as const,
   payments: (search: string) => ["payments", search] as const,
   reminders: () => ["reminders"] as const,
+  wallet: (type: string, search: string) => ["wallet", type, search] as const,
   reports: (params: {
     reportType: string;
     fromDate: string;
@@ -146,6 +150,7 @@ export function useCreateLoanMutation() {
         qc.invalidateQueries({ queryKey: ["customers"] });
         qc.invalidateQueries({ queryKey: ["payments"] });
         qc.invalidateQueries({ queryKey: ["dashboard"] });
+        qc.invalidateQueries({ queryKey: ["wallet"] });
         qc.invalidateQueries({ queryKey: ["reminders"] });
       }
     },
@@ -162,6 +167,7 @@ export function useModifyLoanMutation() {
         qc.invalidateQueries({ queryKey: ["customers"] });
         qc.invalidateQueries({ queryKey: ["payments"] });
         qc.invalidateQueries({ queryKey: ["dashboard"] });
+        qc.invalidateQueries({ queryKey: ["wallet"] });
         qc.invalidateQueries({ queryKey: ["reminders"] });
         qc.invalidateQueries({ queryKey: ["reports"] });
         qc.invalidateQueries({ queryKey: ["settlementQuote"] });
@@ -226,6 +232,7 @@ export function useRecordPaymentMutation() {
         qc.invalidateQueries({ queryKey: ["payments"] });
         qc.invalidateQueries({ queryKey: ["loans"] });
         qc.invalidateQueries({ queryKey: ["dashboard"] });
+        qc.invalidateQueries({ queryKey: ["wallet"] });
         qc.invalidateQueries({ queryKey: ["reminders"] });
         qc.invalidateQueries({ queryKey: ["reports"] });
         qc.invalidateQueries({ queryKey: ["settlementQuote"] });
@@ -243,6 +250,7 @@ export function useReversePaymentMutation() {
         qc.invalidateQueries({ queryKey: ["payments"] });
         qc.invalidateQueries({ queryKey: ["loans"] });
         qc.invalidateQueries({ queryKey: ["dashboard"] });
+        qc.invalidateQueries({ queryKey: ["wallet"] });
         qc.invalidateQueries({ queryKey: ["reminders"] });
         qc.invalidateQueries({ queryKey: ["reports"] });
         qc.invalidateQueries({ queryKey: ["settlementQuote"] });
@@ -316,6 +324,40 @@ export function useUpdateSettingsMutation() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["loans"] });
       qc.invalidateQueries({ queryKey: ["reminders"] });
+    },
+  });
+}
+
+export function useWalletQuery(
+  type: string,
+  search: string,
+  initialData?: WalletPayload,
+  useInitial: boolean = false
+) {
+  return useQuery({
+    queryKey: queryKeys.wallet(type, search),
+    queryFn: () => {
+      const sp = new URLSearchParams();
+      if (type && type !== "all") sp.set("type", type);
+      if (search) sp.set("q", search);
+      const qs = sp.toString();
+      return fetchJson<WalletPayload>(`/api/data/wallet${qs ? `?${qs}` : ""}`);
+    },
+    initialData: useInitial ? initialData : undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useWalletAdjustmentMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: WalletAdjustmentInput) => recordWalletAdjustment(input),
+    onSuccess: (res) => {
+      if (res.ok) {
+        qc.invalidateQueries({ queryKey: ["wallet"] });
+        qc.invalidateQueries({ queryKey: ["dashboard"] });
+        qc.invalidateQueries({ queryKey: ["loans"] });
+      }
     },
   });
 }

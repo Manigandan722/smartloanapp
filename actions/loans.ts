@@ -26,6 +26,7 @@ import {
 import { addMonthsUTC, parseBusinessDateUTC, toBusinessDateKey } from "@/lib/timezone";
 import { getBusinessSettings } from "@/lib/settings-helper";
 import { recordAuditLog } from "@/lib/audit";
+import { postWalletEntry } from "@/lib/wallet-helper";
 
 export async function listLoans(params?: { status?: string; search?: string }) {
   await requireAuth();
@@ -235,169 +236,210 @@ export async function createLoan(input: CreateLoanInput) {
       })
     : undefined;
 
-  const created = await withDbTransaction(async (session) => {
-    const [loan] = await Loan.create(
-      [
-        {
-          loanNumber,
-          customerId: customer._id,
-          principalPaise,
-          documentFeePaise: disbursement.documentFeePaise,
-          depositAmountPaise: disbursement.depositAmountPaise,
-          netDisbursedPaise: disbursement.netDisbursedPaise,
-          ratePercent: parsed.data.ratePercent,
-          ratePeriod: parsed.data.ratePeriod,
-          collectionFrequency: parsed.data.collectionFrequency,
-          interestMethod: effectiveMethod,
-          collectionType: effectiveCollectionType,
-          dayCountConvention: parsed.data.dayCountConvention,
-          roundingMode: parsed.data.roundingMode,
-          gracePeriodDays: parsed.data.gracePeriodDays,
-          lateFeeEnabled: parsed.data.lateFeeEnabled,
-          lateFeeType: parsed.data.lateFeeEnabled ? parsed.data.lateFeeType : "none",
-          lateFeeValue,
-          allocationOrder: parsed.data.allocationOrder,
-          earlySettlementRule: parsed.data.earlySettlementRule,
-          conventionConfirmed: true,
-          conventionConfirmedAt: new Date(),
-          startDate: startUTC,
-          tenurePeriods: parsed.data.tenurePeriods,
-          emiAmountPaise,
-          maturityDate,
-          nextDueDate,
-          status: "active",
-          outstandingPrincipalPaise: principalPaise,
-          totalPrincipalPaidPaise: 0,
-          totalInterestPaidPaise: 0,
-          totalFeesAssessedPaise: 0,
-          totalFeesPaidPaise: 0,
-          totalCreditsPaise: 0,
-          notes: parsed.data.notes || "",
-          createdBy: actor.id,
-          updatedBy: actor.id,
-        },
-      ],
-      session ? { session } : undefined
-    );
-
-    if (totalAlreadyPaidPaise > 0) {
-      const paidDateStr = parsed.data.alreadyPaidDate || parsed.data.startDate;
-      const paidDateUTC = parseBusinessDateUTC(paidDateStr, timeZone);
-      const rcpYear = paidDateUTC.getUTCFullYear();
-      const rcpSeq = await getNextSequence(`receipt_${rcpYear}`, session);
-      const prefix = settings.receiptPrefix || "SLM-RCP";
-      const receiptNumber = `${prefix}-${rcpYear}-${String(rcpSeq).padStart(4, "0")}`;
-
-      const paymentType =
-        alreadyPaidPrincipalPaise > 0 && alreadyPaidInterestPaise === 0
-          ? "principal"
-          : alreadyPaidInterestPaise > 0 && alreadyPaidPrincipalPaise === 0
-            ? "interest"
-            : "partial";
-
-      await Payment.create(
+  try {
+    const created = await withDbTransaction(async (session) => {
+      const [loan] = await Loan.create(
         [
           {
-            receiptNumber,
-            loanId: loan._id,
+            loanNumber,
             customerId: customer._id,
-            entryKind: "payment",
-            paymentType,
-            amountPaise: totalAlreadyPaidPaise,
-            principalAllocatedPaise: alreadyPaidPrincipalPaise,
-            interestAllocatedPaise: alreadyPaidInterestPaise,
-            feeAllocatedPaise: 0,
-            creditAppliedPaise: 0,
-            paymentDate: paidDateUTC,
-            method: parsed.data.alreadyPaidMethod || "cash",
-            reference: "PRIOR-PAID",
-            notes: "Prior / already paid amount recorded at loan creation",
+            principalPaise,
+            documentFeePaise: disbursement.documentFeePaise,
+            depositAmountPaise: disbursement.depositAmountPaise,
+            netDisbursedPaise: disbursement.netDisbursedPaise,
+            ratePercent: parsed.data.ratePercent,
+            ratePeriod: parsed.data.ratePeriod,
+            collectionFrequency: parsed.data.collectionFrequency,
+            interestMethod: effectiveMethod,
+            collectionType: effectiveCollectionType,
+            dayCountConvention: parsed.data.dayCountConvention,
+            roundingMode: parsed.data.roundingMode,
+            gracePeriodDays: parsed.data.gracePeriodDays,
+            lateFeeEnabled: parsed.data.lateFeeEnabled,
+            lateFeeType: parsed.data.lateFeeEnabled ? parsed.data.lateFeeType : "none",
+            lateFeeValue,
+            allocationOrder: parsed.data.allocationOrder,
+            earlySettlementRule: parsed.data.earlySettlementRule,
+            conventionConfirmed: true,
+            conventionConfirmedAt: new Date(),
+            startDate: startUTC,
+            tenurePeriods: parsed.data.tenurePeriods,
+            emiAmountPaise,
+            maturityDate,
+            nextDueDate,
+            status: "active",
+            outstandingPrincipalPaise: principalPaise,
+            totalPrincipalPaidPaise: 0,
+            totalInterestPaidPaise: 0,
+            totalFeesAssessedPaise: 0,
+            totalFeesPaidPaise: 0,
+            totalCreditsPaise: 0,
+            notes: parsed.data.notes || "",
             createdBy: actor.id,
-            createdByName: actor.name,
+            updatedBy: actor.id,
           },
         ],
         session ? { session } : undefined
       );
 
-      const reconciled = reconcileLoanFromLedger({
-        loan: {
-          principalPaise: loan.principalPaise,
-          ratePercent: loan.ratePercent,
-          ratePeriod: loan.ratePeriod,
-          collectionFrequency: loan.collectionFrequency,
-          interestMethod: loan.interestMethod,
-          dayCountConvention: loan.dayCountConvention,
-          roundingMode: loan.roundingMode,
-          gracePeriodDays: loan.gracePeriodDays,
-          allocationOrder: loan.allocationOrder,
-          earlySettlementRule: loan.earlySettlementRule,
-          startDate: loan.startDate,
-          tenurePeriods: loan.tenurePeriods,
-        },
-        entries: [
-          {
-            entryKind: "payment",
-            paymentType,
-            amountPaise: totalAlreadyPaidPaise,
-            principalAllocatedPaise: alreadyPaidPrincipalPaise,
-            interestAllocatedPaise: alreadyPaidInterestPaise,
-            feeAllocatedPaise: 0,
-            creditAppliedPaise: 0,
-            paymentDate: paidDateUTC,
-          },
-        ],
-        asOfDate: toBusinessDateKey(new Date(), timeZone),
-        timeZone,
+      // Deduct net loan disbursed from Business Wallet (enforces available balance)
+      await postWalletEntry({
+        actor,
+        entryType: "loan_disbursement",
+        signedAmountPaise: -disbursement.netDisbursedPaise,
+        transactionDate: startUTC,
+        method: "cash",
+        reference: loan.loanNumber,
+        notes: `Loan disbursed to ${customer.name} (Principal ₹${(principalPaise / 100).toFixed(0)}${
+          disbursement.totalDeductionsPaise > 0
+            ? ` - Doc Fee ₹${(disbursement.documentFeePaise / 100).toFixed(0)} - Deposit ₹${(disbursement.depositAmountPaise / 100).toFixed(0)}`
+            : ""
+        })`,
+        loanId: loan._id,
+        customerId: customer._id,
+        enforceSufficientFunds: true,
+        session,
       });
 
-      loan.outstandingPrincipalPaise = reconciled.outstandingPrincipalPaise;
-      loan.totalPrincipalPaidPaise = reconciled.totalPrincipalPaidPaise;
-      loan.totalInterestPaidPaise = reconciled.totalInterestPaidPaise;
-      loan.lastPaymentDate = reconciled.lastPaymentDate;
-      loan.nextDueDate = reconciled.nextDueDate;
-      loan.status = reconciled.status;
-      await loan.save({ session: session ?? undefined });
-    }
+      if (totalAlreadyPaidPaise > 0) {
+        const paidDateStr = parsed.data.alreadyPaidDate || parsed.data.startDate;
+        const paidDateUTC = parseBusinessDateUTC(paidDateStr, timeZone);
+        const rcpYear = paidDateUTC.getUTCFullYear();
+        const rcpSeq = await getNextSequence(`receipt_${rcpYear}`, session);
+        const prefix = settings.receiptPrefix || "SLM-RCP";
+        const receiptNumber = `${prefix}-${rcpYear}-${String(rcpSeq).padStart(4, "0")}`;
 
-    await recordAuditLog({
-      actor,
-      action: "LOAN_CREATED",
-      entityType: "loan",
-      entityId: String(loan._id),
-      summary: `Issued loan ${loan.loanNumber} to ${customer.name} for ₹${parsed.data.principalRupees} at ${parsed.data.ratePercent}% ${parsed.data.ratePeriod === "per_month" ? "per month" : "per year"}${
-        disbursement.totalDeductionsPaise > 0
-          ? ` (doc fee ₹${(disbursement.documentFeePaise / 100).toFixed(2)}, deposit ₹${(disbursement.depositAmountPaise / 100).toFixed(2)}, net given ₹${(disbursement.netDisbursedPaise / 100).toFixed(2)})`
-          : ""
-      }${
-        totalAlreadyPaidPaise > 0
-          ? ` (reduced by already paid ₹${(totalAlreadyPaidPaise / 100).toFixed(2)})`
-          : ""
-      }`,
-      metadata: {
-        principalPaise,
-        documentFeePaise: disbursement.documentFeePaise,
-        depositAmountPaise: disbursement.depositAmountPaise,
-        netDisbursedPaise: disbursement.netDisbursedPaise,
-        alreadyPaidPrincipalPaise,
-        alreadyPaidInterestPaise,
-        outstandingPrincipalPaise: loan.outstandingPrincipalPaise,
-        ratePercent: parsed.data.ratePercent,
-        ratePeriod: parsed.data.ratePeriod,
-        collectionFrequency: parsed.data.collectionFrequency,
-        interestMethod: effectiveMethod,
-        dayCountConvention: parsed.data.dayCountConvention,
-      },
-      session,
+        const paymentType =
+          alreadyPaidPrincipalPaise > 0 && alreadyPaidInterestPaise === 0
+            ? "principal"
+            : alreadyPaidInterestPaise > 0 && alreadyPaidPrincipalPaise === 0
+              ? "interest"
+              : "partial";
+
+        const [priorPayment] = await Payment.create(
+          [
+            {
+              receiptNumber,
+              loanId: loan._id,
+              customerId: customer._id,
+              entryKind: "payment",
+              paymentType,
+              amountPaise: totalAlreadyPaidPaise,
+              principalAllocatedPaise: alreadyPaidPrincipalPaise,
+              interestAllocatedPaise: alreadyPaidInterestPaise,
+              feeAllocatedPaise: 0,
+              creditAppliedPaise: 0,
+              paymentDate: paidDateUTC,
+              method: parsed.data.alreadyPaidMethod || "cash",
+              reference: "PRIOR-PAID",
+              notes: "Prior / already paid amount recorded at loan creation",
+              createdBy: actor.id,
+              createdByName: actor.name,
+            },
+          ],
+          session ? { session } : undefined
+        );
+
+        await postWalletEntry({
+          actor,
+          entryType: "loan_repayment",
+          signedAmountPaise: totalAlreadyPaidPaise,
+          transactionDate: paidDateUTC,
+          method: parsed.data.alreadyPaidMethod || "cash",
+          reference: receiptNumber,
+          notes: `Prior payment recorded at loan creation from ${customer.name} (${loan.loanNumber})`,
+          loanId: loan._id,
+          paymentId: priorPayment._id,
+          customerId: customer._id,
+          session,
+        });
+
+        const reconciled = reconcileLoanFromLedger({
+          loan: {
+            principalPaise: loan.principalPaise,
+            ratePercent: loan.ratePercent,
+            ratePeriod: loan.ratePeriod,
+            collectionFrequency: loan.collectionFrequency,
+            interestMethod: loan.interestMethod,
+            dayCountConvention: loan.dayCountConvention,
+            roundingMode: loan.roundingMode,
+            gracePeriodDays: loan.gracePeriodDays,
+            allocationOrder: loan.allocationOrder,
+            earlySettlementRule: loan.earlySettlementRule,
+            startDate: loan.startDate,
+            tenurePeriods: loan.tenurePeriods,
+          },
+          entries: [
+            {
+              entryKind: "payment",
+              paymentType,
+              amountPaise: totalAlreadyPaidPaise,
+              principalAllocatedPaise: alreadyPaidPrincipalPaise,
+              interestAllocatedPaise: alreadyPaidInterestPaise,
+              feeAllocatedPaise: 0,
+              creditAppliedPaise: 0,
+              paymentDate: paidDateUTC,
+            },
+          ],
+          asOfDate: toBusinessDateKey(new Date(), timeZone),
+          timeZone,
+        });
+
+        loan.outstandingPrincipalPaise = reconciled.outstandingPrincipalPaise;
+        loan.totalPrincipalPaidPaise = reconciled.totalPrincipalPaidPaise;
+        loan.totalInterestPaidPaise = reconciled.totalInterestPaidPaise;
+        loan.lastPaymentDate = reconciled.lastPaymentDate;
+        loan.nextDueDate = reconciled.nextDueDate;
+        loan.status = reconciled.status;
+        await loan.save({ session: session ?? undefined });
+      }
+
+      await recordAuditLog({
+        actor,
+        action: "LOAN_CREATED",
+        entityType: "loan",
+        entityId: String(loan._id),
+        summary: `Issued loan ${loan.loanNumber} to ${customer.name} for ₹${parsed.data.principalRupees} at ${parsed.data.ratePercent}% ${parsed.data.ratePeriod === "per_month" ? "per month" : "per year"}${
+          disbursement.totalDeductionsPaise > 0
+            ? ` (doc fee ₹${(disbursement.documentFeePaise / 100).toFixed(2)}, deposit ₹${(disbursement.depositAmountPaise / 100).toFixed(2)}, net given ₹${(disbursement.netDisbursedPaise / 100).toFixed(2)})`
+            : ""
+        }${
+          totalAlreadyPaidPaise > 0
+            ? ` (reduced by already paid ₹${(totalAlreadyPaidPaise / 100).toFixed(2)})`
+            : ""
+        }`,
+        metadata: {
+          principalPaise,
+          documentFeePaise: disbursement.documentFeePaise,
+          depositAmountPaise: disbursement.depositAmountPaise,
+          netDisbursedPaise: disbursement.netDisbursedPaise,
+          alreadyPaidPrincipalPaise,
+          alreadyPaidInterestPaise,
+          outstandingPrincipalPaise: loan.outstandingPrincipalPaise,
+          ratePercent: parsed.data.ratePercent,
+          ratePeriod: parsed.data.ratePeriod,
+          collectionFrequency: parsed.data.collectionFrequency,
+          interestMethod: effectiveMethod,
+          dayCountConvention: parsed.data.dayCountConvention,
+        },
+        session,
+      });
+
+      return loan;
     });
 
-    return loan;
-  });
-
-  revalidatePath("/loans");
-  revalidatePath("/payments");
-  revalidatePath("/dashboard");
-  revalidatePath(`/customers/${customer._id}`);
-  return { ok: true as const, id: String(created._id), loanNumber };
+    revalidatePath("/loans");
+    revalidatePath("/payments");
+    revalidatePath("/dashboard");
+    revalidatePath("/wallet");
+    revalidatePath(`/customers/${customer._id}`);
+    return { ok: true as const, id: String(created._id), loanNumber };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to create loan",
+    };
+  }
 }
 
 export async function modifyLoan(input: ModifyLoanInput) {
@@ -569,6 +611,20 @@ export async function modifyLoan(input: ModifyLoanInput) {
           session ? { session } : undefined
         );
 
+        await postWalletEntry({
+          actor,
+          entryType: "loan_repayment",
+          signedAmountPaise: totalAdditionalPaidPaise,
+          transactionDate: paidDateUTC,
+          method: parsed.data.additionalPaidMethod || "cash",
+          reference: adjustmentReceiptNumber,
+          notes: `Payment recorded during loan modify (${loan.loanNumber})`,
+          loanId: loan._id,
+          paymentId: newEntry._id,
+          customerId: loan.customerId,
+          session,
+        });
+
         allEntries.push({
           _id: String(newEntry._id),
           entryKind: newEntry.entryKind,
@@ -580,6 +636,24 @@ export async function modifyLoan(input: ModifyLoanInput) {
           creditAppliedPaise: newEntry.creditAppliedPaise,
           excessCreditPaise: 0,
           paymentDate: newEntry.paymentDate,
+        });
+      }
+
+      const deltaDisbursedPaise =
+        newDisbursement.netDisbursedPaise - previousSnapshot.netDisbursedPaise;
+      if (deltaDisbursedPaise !== 0) {
+        await postWalletEntry({
+          actor,
+          entryType: "loan_disbursement_adjustment",
+          signedAmountPaise: -deltaDisbursedPaise,
+          transactionDate: parseBusinessDateUTC(todayKey, timeZone),
+          method: "cash",
+          reference: loan.loanNumber,
+          notes: `Loan disbursement adjusted on modify (${parsed.data.modificationReason})`,
+          loanId: loan._id,
+          customerId: loan.customerId,
+          enforceSufficientFunds: deltaDisbursedPaise > 0,
+          session,
         });
       }
 
@@ -688,6 +762,7 @@ export async function modifyLoan(input: ModifyLoanInput) {
     revalidatePath(`/customers/${result.customerId}`);
     revalidatePath("/payments");
     revalidatePath("/dashboard");
+    revalidatePath("/wallet");
     revalidatePath("/reminders");
     revalidatePath("/reports");
     return { ok: true as const, ...result };
