@@ -22,6 +22,7 @@ import {
   useWalletAdjustmentMutation,
   useWalletQuery,
 } from "@/hooks/useLoanManagerQueries";
+import { useHasPermission } from "@/components/providers/UserProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatINR } from "@/lib/calculations/money";
 import { Card, CardContent } from "@/components/ui/card";
@@ -88,12 +89,13 @@ export function WalletClient({
   openDepositByDefault?: boolean;
 }) {
   const router = useRouter();
+  const canManageWallet = useHasPermission("wallet:manage");
   const [search, setSearch] = React.useState("");
   const debouncedSearch = useDebounce(search, 250);
   const [typeFilter, setTypeFilter] = React.useState("all");
   const [modalAction, setModalAction] = React.useState<
     "capital_deposit" | "capital_withdrawal" | null
-  >(openDepositByDefault ? "capital_deposit" : null);
+  >(openDepositByDefault && canManageWallet ? "capital_deposit" : null);
   const [serverError, setServerError] = React.useState("");
 
   const { data = initialData, isFetching } = useWalletQuery(
@@ -178,16 +180,18 @@ export function WalletClient({
             Track available cash in drawer. Loans can only be issued up to available wallet balance, and all customer repayments &amp; interest automatically add back here.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button variant="outline" onClick={() => openModal("capital_withdrawal")}>
-            <MinusCircle className="h-4 w-4 text-slate-600" />
-            Withdraw Cash
-          </Button>
-          <Button onClick={() => openModal("capital_deposit")}>
-            <Plus className="h-4 w-4" />
-            Add / Deposit Cash
-          </Button>
-        </div>
+        {canManageWallet && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button variant="outline" onClick={() => openModal("capital_withdrawal")}>
+              <MinusCircle className="h-4 w-4 text-slate-600" />
+              Withdraw Cash
+            </Button>
+            <Button onClick={() => openModal("capital_deposit")}>
+              <Plus className="h-4 w-4" />
+              Add / Deposit Cash
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Summary KPIs */}

@@ -1,7 +1,7 @@
 "use server";
 
 import { connectDB } from "@/lib/mongodb";
-import { requireAuth } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { Customer } from "@/models/Customer";
 import { Loan } from "@/models/Loan";
 import { Payment } from "@/models/Payment";
@@ -22,7 +22,7 @@ import {
 export async function getDashboardData(
   periodFilter: "this_month" | "this_year" | "all_time" = "this_month"
 ) {
-  await requireAuth();
+  await requirePermission("dashboard:view");
   await connectDB();
 
   const settings = await getBusinessSettings();
@@ -311,7 +311,7 @@ export async function getReportData(params: {
   toDate: string;
   customerId?: string;
 }) {
-  await requireAuth();
+  await requirePermission("reports:view");
   await connectDB();
 
   const settings = await getBusinessSettings();

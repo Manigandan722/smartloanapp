@@ -16,6 +16,7 @@ import {
   useReversePaymentMutation,
   useSettlementQuoteQuery,
 } from "@/hooks/useLoanManagerQueries";
+import { useHasPermission } from "@/components/providers/UserProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatINR } from "@/lib/calculations/money";
 import { Card } from "@/components/ui/card";
@@ -72,9 +73,13 @@ export function PaymentsClient({
   openNewByDefault?: boolean;
 }) {
   const router = useRouter();
+  const canRecordPayment = useHasPermission("payments:record");
+  const canReversePayment = useHasPermission("payments:reverse");
   const [search, setSearch] = React.useState("");
   const debouncedSearch = useDebounce(search, 250);
-  const [modalOpen, setModalOpen] = React.useState(Boolean(openNewByDefault));
+  const [modalOpen, setModalOpen] = React.useState(
+    Boolean(openNewByDefault && canRecordPayment)
+  );
 
   const { data: payments = initialPayments, isFetching } = usePaymentsQuery(
     debouncedSearch,
@@ -214,15 +219,17 @@ export function PaymentsClient({
             Immutable collection ledger with automatic allocation, PDF receipts, and reversal entries
           </p>
         </div>
-        <Button
-          onClick={() => {
-            setError("");
-            setModalOpen(true);
-          }}
-        >
-          <Plus className="h-4 w-4" />
-          Record Payment
-        </Button>
+        {canRecordPayment && (
+          <Button
+            onClick={() => {
+              setError("");
+              setModalOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Record Payment
+          </Button>
+        )}
       </div>
 
       <Card>
@@ -347,7 +354,7 @@ export function PaymentsClient({
                         <Download className="h-3.5 w-3.5" />
                         PDF
                       </Button>
-                      {p.entryKind !== "reversal" && !p.isReversed && (
+                      {p.entryKind !== "reversal" && !p.isReversed && canReversePayment && (
                         <Button
                           variant="ghost"
                           size="icon"

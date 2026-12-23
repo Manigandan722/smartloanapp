@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { connectDB, withDbTransaction } from "@/lib/mongodb";
-import { requireAuth } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { Customer } from "@/models/Customer";
 import { Loan } from "@/models/Loan";
 import { WalletTransaction } from "@/models/WalletTransaction";
@@ -23,7 +23,7 @@ export async function getWalletData(params?: {
   type?: string;
   search?: string;
 }) {
-  await requireAuth();
+  await requirePermission("wallet:view");
   await connectDB();
 
   const settings = await getBusinessSettings();
@@ -105,7 +105,7 @@ export async function getWalletData(params?: {
 }
 
 export async function recordWalletAdjustment(input: WalletAdjustmentInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("wallet:manage");
   const parsed = walletAdjustmentSchema.safeParse(input);
   if (!parsed.success) {
     return {

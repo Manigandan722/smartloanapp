@@ -1,9 +1,12 @@
 import { listLoans } from "@/actions/loans";
 import { listCustomers } from "@/actions/customers";
+import { getSessionUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { getBusinessSettings } from "@/lib/settings-helper";
 import { getWalletBalancePaise } from "@/lib/wallet-helper";
 import { toBusinessDateKey } from "@/lib/timezone";
 import { LoansClient } from "@/components/loans/LoansClient";
+import { AccessDeniedCard } from "@/components/ui/access-denied";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +15,10 @@ export default async function LoansPage({
 }: {
   searchParams: Promise<{ new?: string; customerId?: string }>;
 }) {
+  const user = await getSessionUser();
+  if (!hasPermission(user, "loans:view")) {
+    return <AccessDeniedCard title="Loans Access Not Authorized" />;
+  }
   const sp = await searchParams;
   const [loans, customers, settings, walletBalancePaise] = await Promise.all([
     listLoans(),

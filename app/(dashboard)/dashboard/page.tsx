@@ -1,5 +1,8 @@
 import { getDashboardData } from "@/actions/reports";
+import { getSessionUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
+import { AccessDeniedCard } from "@/components/ui/access-denied";
 import { Card, CardContent } from "@/components/ui/card";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +15,16 @@ export default async function DashboardPage({
   const sp = await searchParams;
   const period =
     sp.period === "this_year" || sp.period === "all_time" ? sp.period : "this_month";
+
+  const user = await getSessionUser();
+  if (!hasPermission(user, "dashboard:view")) {
+    return (
+      <AccessDeniedCard
+        title="Dashboard Access Not Authorized"
+        message="Your account is signed in, but your Superadmin has not granted Dashboard permission. Use the sidebar links assigned to your role."
+      />
+    );
+  }
 
   try {
     const data = await getDashboardData(period);

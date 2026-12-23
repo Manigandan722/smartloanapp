@@ -1,4 +1,21 @@
-export type UserRole = "admin" | "staff";
+export type UserRole = "superadmin" | "admin" | "staff";
+
+export type UserPermission =
+  | "dashboard:view"
+  | "wallet:view"
+  | "wallet:manage"
+  | "customers:view"
+  | "customers:manage"
+  | "loans:view"
+  | "loans:create"
+  | "loans:modify"
+  | "payments:view"
+  | "payments:record"
+  | "payments:reverse"
+  | "reminders:view"
+  | "reminders:manage"
+  | "reports:view"
+  | "settings:manage";
 
 export type CustomerStatus = "active" | "inactive";
 
@@ -47,6 +64,7 @@ export interface SessionUser {
   name: string;
   email: string;
   role: UserRole;
+  permissions: UserPermission[];
 }
 
 export interface InterestSchedulePeriod {

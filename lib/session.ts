@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import { resolveUserPermissions } from "@/lib/permissions";
 import type { SessionUser, UserRole } from "@/types";
 
 export const SESSION_COOKIE_NAME = "slm_session";
@@ -26,6 +27,7 @@ export async function signSessionToken(user: SessionUser): Promise<string> {
     name: user.name,
     email: user.email,
     role: user.role,
+    permissions: user.permissions,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -37,36 +39,25 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
   try {
     const { payload } = await jwtVerify(token, getSecretKey());
     if (!payload.sub || !payload.email || !payload.name) return null;
+    const role = (payload.role as UserRole) || "staff";
+    const rawPerms = Array.isArray(payload.permissions)
+      ? payload.permissions.map(String)
+      : undefined;
     return {
       id: String(payload.sub),
       name: String(payload.name),
       email: String(payload.email),
-      role: (payload.role as UserRole) || "staff",
+      role,
+      permissions: resolveUserPermissions(role, rawPerms),
     };
   } catch {
     return null;
   }
 }
 
-export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
+export const getTokenSessionUser = cache(async (): Promise<SessionUser | null> => {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   return verifySessionToken(token);
 });
-
-export async function requireAuth(): Promise<SessionUser> {
-  const user = await getSessionUser();
-  if (!user) {
-    throw new Error("Unauthorized: Authentication required");
-  }
-  return user;
-}
-
-export async function requireAdmin(): Promise<SessionUser> {
-  const user = await requireAuth();
-  if (user.role !== "admin") {
-    throw new Error("Forbidden: Admin access required");
-  }
-  return user;
-}

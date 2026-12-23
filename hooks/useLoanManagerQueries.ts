@@ -15,6 +15,7 @@ import {
 } from "@/actions/loans";
 import { recordPayment, reversePayment } from "@/actions/payments";
 import { recordWalletAdjustment } from "@/actions/wallet";
+import { createUserAction, updateUserAuthorizationAction } from "@/actions/users";
 import {
   runReminderSyncAction,
   updateReminderStatusAction,
@@ -26,6 +27,7 @@ import type { RecordPaymentInput, ReversePaymentInput } from "@/schemas/payment"
 import type { UpdateReminderStatusInput } from "@/schemas/reminder";
 import type { SettingsInput } from "@/schemas/settings";
 import type { WalletAdjustmentInput } from "@/schemas/wallet";
+import type { CreateUserInput, UpdateUserInput } from "@/schemas/user";
 import type { DashboardData } from "@/components/dashboard/DashboardClient";
 import type { CustomerRow } from "@/components/customers/CustomersClient";
 import type { LoanRow } from "@/components/loans/LoansClient";
@@ -33,6 +35,7 @@ import type { PaymentRow } from "@/components/payments/PaymentsClient";
 import type { ReminderRow } from "@/components/reminders/RemindersClient";
 import type { ReportPayload } from "@/components/reports/ReportsClient";
 import type { WalletPayload } from "@/components/wallet/WalletClient";
+import type { UserRow } from "@/components/users/UsersClient";
 import type { SettlementQuote } from "@/types";
 
 export const queryKeys = {
@@ -44,6 +47,7 @@ export const queryKeys = {
   payments: (search: string) => ["payments", search] as const,
   reminders: () => ["reminders"] as const,
   wallet: (type: string, search: string) => ["wallet", type, search] as const,
+  users: () => ["users"] as const,
   reports: (params: {
     reportType: string;
     fromDate: string;
@@ -332,7 +336,8 @@ export function useWalletQuery(
   type: string,
   search: string,
   initialData?: WalletPayload,
-  useInitial: boolean = false
+  useInitial: boolean = false,
+  enabled: boolean = true
 ) {
   return useQuery({
     queryKey: queryKeys.wallet(type, search),
@@ -344,7 +349,42 @@ export function useWalletQuery(
       return fetchJson<WalletPayload>(`/api/data/wallet${qs ? `?${qs}` : ""}`);
     },
     initialData: useInitial ? initialData : undefined,
+    enabled,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useUsersQuery(initialData: UserRow[]) {
+  return useQuery({
+    queryKey: queryKeys.users(),
+    queryFn: () => fetchJson<UserRow[]>("/api/data/users"),
+    initialData,
+  });
+}
+
+export function useCreateUserMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateUserInput) => createUserAction(input),
+    onSuccess: (res) => {
+      if (res.ok) {
+        qc.invalidateQueries({ queryKey: ["users"] });
+        qc.invalidateQueries({ queryKey: ["settings"] });
+      }
+    },
+  });
+}
+
+export function useUpdateUserAuthorizationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateUserInput) => updateUserAuthorizationAction(input),
+    onSuccess: (res) => {
+      if (res.ok) {
+        qc.invalidateQueries({ queryKey: ["users"] });
+        qc.invalidateQueries({ queryKey: ["settings"] });
+      }
+    },
   });
 }
 

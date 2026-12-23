@@ -15,6 +15,7 @@ import {
   useSyncRemindersMutation,
   useUpdateReminderMutation,
 } from "@/hooks/useLoanManagerQueries";
+import { useHasPermission } from "@/components/providers/UserProvider";
 import { formatINR } from "@/lib/calculations/money";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,7 @@ export function RemindersClient({
   initialReminders: ReminderRow[];
 }) {
   const router = useRouter();
+  const canManageReminders = useHasPermission("reminders:manage");
   const [tab, setTab] = React.useState<"upcoming" | "due_today" | "overdue" | "all">(
     "upcoming"
   );
@@ -116,10 +118,12 @@ export function RemindersClient({
             Upcoming, due-today, and overdue collection alerts synced via scheduled cron jobs
           </p>
         </div>
-        <Button onClick={handleSync} disabled={syncing}>
-          <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-          {syncing ? "Syncing..." : "Run Reminder Check"}
-        </Button>
+        {canManageReminders && (
+          <Button onClick={handleSync} disabled={syncing}>
+            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+            {syncing ? "Syncing..." : "Run Reminder Check"}
+          </Button>
+        )}
       </div>
 
       {syncMessage && (

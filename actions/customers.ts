@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { connectDB } from "@/lib/mongodb";
-import { requireAuth } from "@/lib/auth";
+import { requireAnyPermission, requirePermission } from "@/lib/auth";
 import { Customer } from "@/models/Customer";
 import { Loan } from "@/models/Loan";
 import { Payment } from "@/models/Payment";
@@ -15,7 +15,7 @@ import { calculateAccruedInterestUpToDate, summarizeLedger } from "@/lib/calcula
 import { toBusinessDateKey } from "@/lib/timezone";
 
 export async function listCustomers(search?: string) {
-  await requireAuth();
+  await requireAnyPermission(["customers:view", "loans:view", "loans:create", "reports:view"]);
   await connectDB();
 
   const filter: Record<string, unknown> = {};
@@ -93,7 +93,7 @@ export async function listCustomers(search?: string) {
 }
 
 export async function getCustomerProfile(customerId: string) {
-  await requireAuth();
+  await requirePermission("customers:view");
   await connectDB();
 
   const customer = await Customer.findById(customerId).lean();
@@ -246,7 +246,7 @@ export async function getCustomerProfile(customerId: string) {
 }
 
 export async function createCustomer(input: CustomerInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("customers:manage");
   const parsed = customerSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message || "Invalid data" };
@@ -277,7 +277,7 @@ export async function createCustomer(input: CustomerInput) {
 }
 
 export async function updateCustomer(customerId: string, input: CustomerInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("customers:manage");
   const parsed = customerSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message || "Invalid data" };

@@ -20,6 +20,7 @@ import {
   useReversePaymentMutation,
   useSettlementQuoteQuery,
 } from "@/hooks/useLoanManagerQueries";
+import { useHasPermission } from "@/components/providers/UserProvider";
 import { formatINR } from "@/lib/calculations/money";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -155,6 +156,10 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
   const [revBusy, setRevBusy] = React.useState(false);
   const [revError, setRevError] = React.useState("");
   const [modifyOpen, setModifyOpen] = React.useState(false);
+
+  const canModifyLoan = useHasPermission("loans:modify");
+  const canRecordPayment = useHasPermission("payments:record");
+  const canReversePayment = useHasPermission("payments:reverse");
 
   const reconciling = reconcileMutation.isPending;
 
@@ -305,15 +310,19 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={() => setModifyOpen(true)}>
-            <Pencil className="h-4 w-4" />
-            Modify Loan
-          </Button>
-          <Button variant="outline" onClick={handleReconcile} disabled={reconciling}>
-            <RefreshCw className={`h-4 w-4 ${reconciling ? "animate-spin" : ""}`} />
-            Reconcile Ledger
-          </Button>
-          {!isClosed && (
+          {canModifyLoan && (
+            <>
+              <Button variant="outline" onClick={() => setModifyOpen(true)}>
+                <Pencil className="h-4 w-4" />
+                Modify Loan
+              </Button>
+              <Button variant="outline" onClick={handleReconcile} disabled={reconciling}>
+                <RefreshCw className={`h-4 w-4 ${reconciling ? "animate-spin" : ""}`} />
+                Reconcile Ledger
+              </Button>
+            </>
+          )}
+          {!isClosed && canRecordPayment && (
             <>
               <Button variant="secondary" onClick={() => setSettleOpen(true)}>
                 <CheckCircle2 className="h-4 w-4" />
@@ -756,7 +765,7 @@ export function LoanDetailClient({ data, todayKey }: LoanDetailProps) {
                         <Download className="h-3.5 w-3.5" />
                         Receipt
                       </Button>
-                      {p.entryKind !== "reversal" && !p.isReversed && (
+                      {p.entryKind !== "reversal" && !p.isReversed && canReversePayment && (
                         <Button
                           variant="ghost"
                           size="sm"

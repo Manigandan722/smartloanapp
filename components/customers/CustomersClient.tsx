@@ -12,6 +12,7 @@ import {
   useCustomersQuery,
   useUpdateCustomerMutation,
 } from "@/hooks/useLoanManagerQueries";
+import { useHasPermission } from "@/components/providers/UserProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatINR } from "@/lib/calculations/money";
 import { Card } from "@/components/ui/card";
@@ -48,6 +49,7 @@ export function CustomersClient({
   initialSearch: string;
 }) {
   const router = useRouter();
+  const canManageCustomers = useHasPermission("customers:manage");
   const [search, setSearch] = React.useState(initialSearch);
   const debouncedSearch = useDebounce(search, 250);
   const [modalOpen, setModalOpen] = React.useState(false);
@@ -152,10 +154,12 @@ export function CustomersClient({
             Searchable register of borrowers, active balances, and payment statements
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="h-4 w-4" />
-          Add Customer
-        </Button>
+        {canManageCustomers && (
+          <Button onClick={openCreate}>
+            <Plus className="h-4 w-4" />
+            Add Customer
+          </Button>
+        )}
       </div>
 
       <Card>
@@ -248,14 +252,16 @@ export function CustomersClient({
                           Statement
                         </Button>
                       </Link>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => openEdit(c)}
-                        title="Edit customer"
-                      >
-                        <Pencil className="h-4 w-4 text-slate-600" />
-                      </Button>
+                      {canManageCustomers && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => openEdit(c)}
+                          title="Edit customer"
+                        >
+                          <Pencil className="h-4 w-4 text-slate-600" />
+                        </Button>
+                      )}
                     </div>
                   </Td>
                 </tr>

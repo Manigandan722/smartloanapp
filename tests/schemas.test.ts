@@ -3,8 +3,10 @@ import { createLoanSchema, modifyLoanSchema } from "@/schemas/loan";
 import { reversePaymentSchema } from "@/schemas/payment";
 import { customerSchema } from "@/schemas/customer";
 import { walletAdjustmentSchema } from "@/schemas/wallet";
+import { createUserSchema, updateUserSchema } from "@/schemas/user";
 import { computeLoanDisbursement } from "@/lib/calculations/money";
 import { formatBusinessDateTime } from "@/lib/timezone";
+import { hasPermission, resolveUserPermissions } from "@/lib/permissions";
 
 describe("Zod Validation Schemas", () => {
   it("rejects loan creation unless calculation convention is explicitly confirmed", () => {
@@ -260,5 +262,38 @@ describe("Zod Validation Schemas", () => {
   it("formats UTC audit timestamps in India Standard Time (Asia/Kolkata)", () => {
     const formatted = formatBusinessDateTime("2026-12-22T14:08:06.000Z", "Asia/Kolkata");
     expect(formatted).toBe("22 Dec 2026, 07:38:06 PM");
+  });
+
+  it("validates superadmin user creation and granular authorization resolution", () => {
+    expect(
+      createUserSchema.safeParse({
+        name: "Field Collector",
+        email: "collector@smartloanmanager.local",
+        password: "Password123!",
+        role: "staff",
+        permissions: ["customers:view", "payments:view", "payments:record"],
+        isActive: true,
+      }).success
+    ).toBe(true);
+
+    expect(
+      updateUserSchema.safeParse({
+        userId: "u1",
+        name: "Field Collector",
+        role: "staff",
+        permissions: ["loans:view"],
+        isActive: true,
+      }).success
+    ).toBe(true);
+
+    const staffPerms = resolveUserPermissions("staff", [
+      "payments:view",
+      "payments:record",
+    ]);
+    expect(hasPermission({ role: "staff", permissions: staffPerms }, "payments:record")).toBe(true);
+    expect(hasPermission({ role: "staff", permissions: staffPerms }, "loans:create")).toBe(false);
+
+    const superPerms = resolveUserPermissions("superadmin", []);
+    expect(hasPermission({ role: "superadmin", permissions: superPerms }, "settings:manage")).toBe(true);
   });
 });

@@ -7,6 +7,7 @@ import {
   signSessionToken,
   verifyPassword,
 } from "@/lib/auth";
+import { resolveUserPermissions } from "@/lib/permissions";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -64,6 +65,7 @@ export async function POST(request: NextRequest) {
       name: user.name,
       email: user.email,
       role: user.role,
+      permissions: resolveUserPermissions(user.role, user.permissions),
     };
 
     const token = await signSessionToken(sessionUser);

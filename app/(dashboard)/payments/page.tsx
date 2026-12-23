@@ -1,8 +1,11 @@
 import { listPayments } from "@/actions/payments";
 import { listLoans } from "@/actions/loans";
+import { getSessionUser } from "@/lib/auth";
+import { hasAnyPermission } from "@/lib/permissions";
 import { getBusinessSettings } from "@/lib/settings-helper";
 import { toBusinessDateKey } from "@/lib/timezone";
 import { PaymentsClient } from "@/components/payments/PaymentsClient";
+import { AccessDeniedCard } from "@/components/ui/access-denied";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +14,10 @@ export default async function PaymentsPage({
 }: {
   searchParams: Promise<{ new?: string }>;
 }) {
+  const user = await getSessionUser();
+  if (!hasAnyPermission(user, ["payments:view", "payments:record"])) {
+    return <AccessDeniedCard title="Payments Access Not Authorized" />;
+  }
   const sp = await searchParams;
   const [payments, loans, settings] = await Promise.all([
     listPayments(),

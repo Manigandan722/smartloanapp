@@ -20,19 +20,28 @@ import {
   Sprout,
   Loader2,
   Wallet,
+  ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { SessionUser } from "@/types";
+import { hasPermission } from "@/lib/permissions";
+import type { SessionUser, UserPermission } from "@/types";
 
-const NAV_ITEMS = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/wallet", label: "Wallet / Cash", icon: Wallet },
-  { href: "/customers", label: "Customers", icon: Users },
-  { href: "/loans", label: "Loans", icon: Landmark },
-  { href: "/payments", label: "Payments", icon: ReceiptIndianRupee },
-  { href: "/reminders", label: "Reminders", icon: BellRing },
-  { href: "/reports", label: "Reports", icon: BarChart3 },
-  { href: "/settings", label: "Settings", icon: Settings },
+const NAV_ITEMS: Array<{
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  permission?: UserPermission;
+  superadminOnly?: boolean;
+}> = [
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, permission: "dashboard:view" },
+  { href: "/wallet", label: "Wallet / Cash", icon: Wallet, permission: "wallet:view" },
+  { href: "/customers", label: "Customers", icon: Users, permission: "customers:view" },
+  { href: "/loans", label: "Loans", icon: Landmark, permission: "loans:view" },
+  { href: "/payments", label: "Payments", icon: ReceiptIndianRupee, permission: "payments:view" },
+  { href: "/reminders", label: "Reminders", icon: BellRing, permission: "reminders:view" },
+  { href: "/reports", label: "Reports", icon: BarChart3, permission: "reports:view" },
+  { href: "/settings", label: "Settings", icon: Settings, permission: "settings:manage" },
+  { href: "/users", label: "Users & Access", icon: ShieldCheck, superadminOnly: true },
 ];
 
 export function AppShell({
@@ -113,7 +122,11 @@ export function AppShell({
 
       {/* Navigation */}
       <nav className="flex-1 space-y-1 px-3 py-4 overflow-y-auto">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => {
+          if (item.superadminOnly) return user.role === "superadmin";
+          if (item.permission) return hasPermission(user, item.permission);
+          return true;
+        }).map((item) => {
           const isActive =
             pathname === item.href || pathname.startsWith(`${item.href}/`);
           const isNavigatingItem = navigatingTo === item.href && !isActive;

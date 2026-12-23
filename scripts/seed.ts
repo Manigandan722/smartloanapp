@@ -3,6 +3,7 @@ import path from "node:path";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/mongodb";
 import { hashPassword } from "@/lib/auth";
+import { ALL_PERMISSIONS } from "@/lib/permissions";
 import { User } from "@/models/User";
 import { Customer } from "@/models/Customer";
 import { Loan } from "@/models/Loan";
@@ -38,6 +39,33 @@ async function seed() {
 
   await connectDB();
 
+  const superadminName = process.env.SEED_SUPERADMIN_NAME || "Super Admin";
+  const superadminEmail = (
+    process.env.SEED_SUPERADMIN_EMAIL || "superadmin@smartloanmanager.local"
+  ).toLowerCase();
+  const superadminPassword =
+    process.env.SEED_SUPERADMIN_PASSWORD || "ChangeMe123!";
+
+  let superadmin = await User.findOne({ email: superadminEmail });
+  if (!superadmin) {
+    superadmin = await User.create({
+      name: superadminName,
+      email: superadminEmail,
+      passwordHash: await hashPassword(superadminPassword),
+      role: "superadmin",
+      permissions: [...ALL_PERMISSIONS],
+      isActive: true,
+    });
+    console.log(`Created superadmin user: ${superadminEmail}`);
+  } else if (superadmin.role !== "superadmin") {
+    superadmin.role = "superadmin";
+    superadmin.permissions = [...ALL_PERMISSIONS];
+    await superadmin.save();
+    console.log(`Promoted user to superadmin: ${superadminEmail}`);
+  } else {
+    console.log(`Superadmin user already exists: ${superadminEmail}`);
+  }
+
   const adminName = process.env.SEED_ADMIN_NAME || "Manigandan";
   const adminEmail = (process.env.SEED_ADMIN_EMAIL || "admin@smartloanmanager.local").toLowerCase();
   const adminPassword = process.env.SEED_ADMIN_PASSWORD || "ChangeMe123!";
@@ -49,6 +77,7 @@ async function seed() {
       email: adminEmail,
       passwordHash: await hashPassword(adminPassword),
       role: "admin",
+      permissions: [...ALL_PERMISSIONS],
       isActive: true,
     });
     console.log(`Created admin user: ${adminEmail}`);

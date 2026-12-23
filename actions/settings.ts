@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { connectDB } from "@/lib/mongodb";
-import { requireAdmin, requireAuth } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { Settings } from "@/models/Settings";
 import { AuditLog } from "@/models/AuditLog";
 import { settingsSchema, type SettingsInput } from "@/schemas/settings";
@@ -10,7 +10,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { getBusinessSettings, invalidateSettingsCache } from "@/lib/settings-helper";
 
 export async function getSettingsPageData() {
-  await requireAuth();
+  await requirePermission("settings:manage");
   await connectDB();
   const settings = await getBusinessSettings();
   const auditLogs = await AuditLog.find({}).sort({ createdAt: -1 }).limit(30).lean();
@@ -51,7 +51,7 @@ export async function getSettingsPageData() {
 }
 
 export async function updateBusinessSettings(input: SettingsInput) {
-  const actor = await requireAdmin();
+  const actor = await requirePermission("settings:manage");
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message || "Invalid settings" };

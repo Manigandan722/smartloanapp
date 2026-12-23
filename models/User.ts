@@ -6,6 +6,7 @@ export interface IUser extends Document {
   email: string;
   passwordHash: string;
   role: UserRole;
+  permissions?: string[];
   isActive: boolean;
   lastLoginAt?: Date;
   createdAt: Date;
@@ -24,7 +25,12 @@ const UserSchema = new Schema<IUser>(
       index: true,
     },
     passwordHash: { type: String, required: true },
-    role: { type: String, enum: ["admin", "staff"], default: "admin" },
+    role: {
+      type: String,
+      enum: ["superadmin", "admin", "staff"],
+      default: "staff",
+    },
+    permissions: { type: [String], default: undefined },
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date },
   },

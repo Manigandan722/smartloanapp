@@ -1,7 +1,10 @@
 import { getReportData } from "@/actions/reports";
+import { getSessionUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { getBusinessSettings } from "@/lib/settings-helper";
 import { addMonthsUTC, formatUTCDateKey, parseBusinessDateUTC, toBusinessDateKey } from "@/lib/timezone";
 import { ReportsClient } from "@/components/reports/ReportsClient";
+import { AccessDeniedCard } from "@/components/ui/access-denied";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +18,10 @@ export default async function ReportsPage({
     customerId?: string;
   }>;
 }) {
+  const user = await getSessionUser();
+  if (!hasPermission(user, "reports:view")) {
+    return <AccessDeniedCard title="Reports Access Not Authorized" />;
+  }
   const sp = await searchParams;
   const settings = await getBusinessSettings();
   const timeZone = settings.timezone || "Asia/Kolkata";

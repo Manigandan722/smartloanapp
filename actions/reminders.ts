@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { connectDB } from "@/lib/mongodb";
-import { requireAuth } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { Reminder } from "@/models/Reminder";
 import { Loan } from "@/models/Loan";
 import { Customer } from "@/models/Customer";
@@ -13,7 +13,7 @@ import { diffDaysUTC, parseBusinessDateUTC, toBusinessDateKey } from "@/lib/time
 import { recordAuditLog } from "@/lib/audit";
 
 export async function listReminders() {
-  await requireAuth();
+  await requirePermission("reminders:view");
   await connectDB();
 
   const settings = await getBusinessSettings();
@@ -67,7 +67,7 @@ export async function listReminders() {
 }
 
 export async function runReminderSyncAction() {
-  const actor = await requireAuth();
+  const actor = await requirePermission("reminders:manage");
   const summary = await syncLoanReminders();
 
   await recordAuditLog({
@@ -84,7 +84,7 @@ export async function runReminderSyncAction() {
 }
 
 export async function updateReminderStatusAction(input: UpdateReminderStatusInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("reminders:manage");
   const parsed = updateReminderStatusSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message || "Invalid request" };

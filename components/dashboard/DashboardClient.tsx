@@ -14,6 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useDashboardQuery } from "@/hooks/useLoanManagerQueries";
+import { useHasPermission } from "@/components/providers/UserProvider";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,6 +83,10 @@ export function DashboardClient({
   initialData: DashboardData;
   initialPeriod: "this_month" | "this_year" | "all_time";
 }) {
+  const canViewWallet = useHasPermission("wallet:view");
+  const canManageWallet = useHasPermission("wallet:manage");
+  const canCreateLoan = useHasPermission("loans:create");
+  const canRecordPayment = useHasPermission("payments:record");
   const [period, setPeriod] = React.useState<"this_month" | "this_year" | "all_time">(
     initialPeriod
   );
@@ -138,18 +143,22 @@ export function DashboardClient({
               <option value="all_time">All Time</option>
             </Select>
           </div>
-          <Link href="/loans?new=1">
-            <Button variant="secondary" size="default">
-              <Plus className="h-4 w-4" />
-              New Loan
-            </Button>
-          </Link>
-          <Link href="/payments?new=1">
-            <Button size="default">
-              <ReceiptIndianRupee className="h-4 w-4" />
-              Record Payment
-            </Button>
-          </Link>
+          {canCreateLoan && (
+            <Link href="/loans?new=1">
+              <Button variant="secondary" size="default">
+                <Plus className="h-4 w-4" />
+                New Loan
+              </Button>
+            </Link>
+          )}
+          {canRecordPayment && (
+            <Link href="/payments?new=1">
+              <Button size="default">
+                <ReceiptIndianRupee className="h-4 w-4" />
+                Record Payment
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -179,19 +188,25 @@ export function DashboardClient({
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Link href="/wallet">
-              <Button variant="outline" size="sm">
-                Wallet Ledger
-              </Button>
-            </Link>
-            <Link href="/wallet?deposit=1">
-              <Button size="sm">
-                <Plus className="h-4 w-4" />
-                Add Cash
-              </Button>
-            </Link>
-          </div>
+          {(canViewWallet || canManageWallet) && (
+            <div className="flex items-center gap-2 shrink-0">
+              {canViewWallet && (
+                <Link href="/wallet">
+                  <Button variant="outline" size="sm">
+                    Wallet Ledger
+                  </Button>
+                </Link>
+              )}
+              {canManageWallet && (
+                <Link href="/wallet?deposit=1">
+                  <Button size="sm">
+                    <Plus className="h-4 w-4" />
+                    Add Cash
+                  </Button>
+                </Link>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

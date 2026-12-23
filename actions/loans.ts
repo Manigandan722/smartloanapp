@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { connectDB, withDbTransaction } from "@/lib/mongodb";
-import { requireAuth } from "@/lib/auth";
+import { requireAnyPermission, requirePermission } from "@/lib/auth";
 import { Customer } from "@/models/Customer";
 import { Loan } from "@/models/Loan";
 import { Payment } from "@/models/Payment";
@@ -29,7 +29,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { postWalletEntry } from "@/lib/wallet-helper";
 
 export async function listLoans(params?: { status?: string; search?: string }) {
-  await requireAuth();
+  await requireAnyPermission(["loans:view", "payments:record"]);
   await connectDB();
 
   const settings = await getBusinessSettings();
@@ -153,7 +153,7 @@ export async function listLoans(params?: { status?: string; search?: string }) {
 }
 
 export async function createLoan(input: CreateLoanInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("loans:create");
   const parsed = createLoanSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message || "Invalid loan data" };
@@ -443,7 +443,7 @@ export async function createLoan(input: CreateLoanInput) {
 }
 
 export async function modifyLoan(input: ModifyLoanInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("loans:modify");
   const parsed = modifyLoanSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -775,7 +775,7 @@ export async function modifyLoan(input: ModifyLoanInput) {
 }
 
 export async function getLoanDetail(loanId: string, settlementAsOfDate?: string) {
-  await requireAuth();
+  await requirePermission("loans:view");
   await connectDB();
 
   const loan = await Loan.findById(loanId).lean();
@@ -959,7 +959,7 @@ export async function getLoanDetail(loanId: string, settlementAsOfDate?: string)
 }
 
 export async function getSettlementQuoteAction(loanId: string, asOfDate: string) {
-  await requireAuth();
+  await requirePermission("loans:view");
   await connectDB();
 
   const loan = await Loan.findById(loanId).lean();
@@ -1009,7 +1009,7 @@ export async function getSettlementQuoteAction(loanId: string, asOfDate: string)
 }
 
 export async function reconcileLoanAction(loanId: string) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("loans:modify");
   await connectDB();
 
   const loan = await Loan.findById(loanId);

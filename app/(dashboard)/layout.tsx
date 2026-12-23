@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import { AppShell } from "@/components/layout/AppShell";
 import { QueryProvider } from "@/components/providers/QueryProvider";
+import { UserProvider } from "@/components/providers/UserProvider";
 import { getBusinessSettings } from "@/lib/settings-helper";
 import { Reminder } from "@/models/Reminder";
 
@@ -31,13 +32,15 @@ export default async function DashboardLayout({
 
   return (
     <QueryProvider>
-      <AppShell
-        user={user}
-        businessName={businessName}
-        pendingReminderCount={pendingReminderCount}
-      >
-        {children}
-      </AppShell>
+      <UserProvider user={user}>
+        <AppShell
+          user={user}
+          businessName={businessName}
+          pendingReminderCount={pendingReminderCount}
+        >
+          {children}
+        </AppShell>
+      </UserProvider>
     </QueryProvider>
   );
 }

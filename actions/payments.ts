@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { connectDB, withDbTransaction } from "@/lib/mongodb";
-import { requireAuth } from "@/lib/auth";
+import { requireAnyPermission, requirePermission } from "@/lib/auth";
 import { Loan } from "@/models/Loan";
 import { Customer } from "@/models/Customer";
 import { Payment } from "@/models/Payment";
@@ -30,7 +30,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { postWalletEntry } from "@/lib/wallet-helper";
 
 export async function listPayments(search?: string) {
-  await requireAuth();
+  await requireAnyPermission(["payments:view", "payments:record"]);
   await connectDB();
 
   const settings = await getBusinessSettings();
@@ -114,7 +114,7 @@ export async function listPayments(search?: string) {
 }
 
 export async function recordPayment(input: RecordPaymentInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("payments:record");
   const parsed = recordPaymentSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message || "Invalid payment data" };
@@ -427,7 +427,7 @@ export async function recordPayment(input: RecordPaymentInput) {
 }
 
 export async function reversePayment(input: ReversePaymentInput) {
-  const actor = await requireAuth();
+  const actor = await requirePermission("payments:reverse");
   const parsed = reversePaymentSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: parsed.error.issues[0]?.message || "Invalid reversal data" };

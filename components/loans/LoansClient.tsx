@@ -13,6 +13,7 @@ import {
   useLoansQuery,
   useWalletQuery,
 } from "@/hooks/useLoanManagerQueries";
+import { useHasPermission } from "@/components/providers/UserProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { computeLoanDisbursement, formatINR, rupeesToPaise } from "@/lib/calculations/money";
 import {
@@ -108,13 +109,22 @@ export function LoansClient({
   const [editingLoan, setEditingLoan] = React.useState<EditableLoanData | null>(null);
   const [serverError, setServerError] = React.useState("");
 
+  const canCreateLoan = useHasPermission("loans:create");
+  const canModifyLoan = useHasPermission("loans:modify");
+  const canViewWallet = useHasPermission("wallet:view");
   const { data: loans = initialLoans, isFetching } = useLoansQuery(
     statusFilter,
     debouncedSearch,
     initialLoans,
     statusFilter === "all" && debouncedSearch === ""
   );
-  const { data: walletData } = useWalletQuery("all", "");
+  const { data: walletData } = useWalletQuery(
+    "all",
+    "",
+    undefined,
+    false,
+    canViewWallet
+  );
   const availableWalletPaise =
     walletData?.summary.balancePaise ?? initialWalletBalancePaise;
   const createLoanMutation = useCreateLoanMutation();
@@ -381,16 +391,20 @@ export function LoansClient({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <Link href="/wallet?deposit=1">
-            <Button variant="outline">
-              <Wallet className="h-4 w-4 text-emerald-700" />
-              Wallet: {formatINR(availableWalletPaise)}
+          {canViewWallet && (
+            <Link href="/wallet?deposit=1">
+              <Button variant="outline">
+                <Wallet className="h-4 w-4 text-emerald-700" />
+                Wallet: {formatINR(availableWalletPaise)}
+              </Button>
+            </Link>
+          )}
+          {canCreateLoan && (
+            <Button onClick={openModal}>
+              <Plus className="h-4 w-4" />
+              Add Loan
             </Button>
-          </Link>
-          <Button onClick={openModal}>
-            <Plus className="h-4 w-4" />
-            Add Loan
-          </Button>
+          )}
         </div>
       </div>
 
@@ -532,15 +546,17 @@ export function LoansClient({
                   </Td>
                   <Td className="text-right">
                     <div className="inline-flex items-center gap-1.5">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openModify(l)}
-                        title="Modify loan or deduct already paid amount"
-                      >
-                        <Pencil className="h-3.5 w-3.5 text-slate-600" />
-                        Modify
-                      </Button>
+                      {canModifyLoan && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openModify(l)}
+                          title="Modify loan or deduct already paid amount"
+                        >
+                          <Pencil className="h-3.5 w-3.5 text-slate-600" />
+                          Modify
+                        </Button>
+                      )}
                       <Link href={`/loans/${l.id}`}>
                         <Button variant="outline" size="sm">
                           <Eye className="h-3.5 w-3.5" />
